@@ -1,64 +1,85 @@
 # Headless Arch Linux ARM on the Xiaomi Mi 5s (`capricorn`)
 
-A reproducible, no-GUI Arch Linux ARM installation for the Xiaomi Mi 5s,
-built on top of the postmarketOS 6.2.0 kernel that already runs on the phone.
-The device boots straight to `multi-user.target` and is reachable over SSH on
-the USB gadget network — no display, no keyboard, no Android.
+A reproducible, no-GUI Arch Linux ARM (`aarch64`) installation for the Xiaomi
+Mi 5s (`capricorn`). It lives entirely in the `userdata` partition on top of
+the postmarketOS boot chain already in the phone's `boot` partition, boots
+straight to `multi-user.target`, and is reachable over SSH on the USB gadget
+network or WiFi. There is no display manager, desktop or Android.
 
-The scripts here assemble an Android-sparse `userdata` image from an Arch
-Linux ARM aarch64 rootfs, configure it for headless use, and provide an
-optional sing-box local proxy and LAN gateway. Only the `userdata` partition is written,
-so the original `boot` partition stays intact and rolling back is trivial.
+The live device currently runs the mainline `6.19.5-msm8996-capricorn` test
+kernel (the verified postmarketOS `6.2.0` image remains available for
+rollback) and the official Arch `sing-box` package (`1.14.9`). Only
+`userdata` is written; the `boot` and `recovery` partitions are left alone, so
+rolling back is a matter of flashing the original `userdata` image.
 
 If you are an automated agent or a new contributor, read
-[`AGENTS.md`](AGENTS.md) first: it lists the build commands, the rules for
-what must never be committed, and the platform quirks that are not bugs.
+[`AGENTS.md`](AGENTS.md) first: it has the hard rules, build commands and the
+platform quirks that are not bugs. Detailed build, boot, WiFi, sing-box and
+gateway notes live in
+[`images/arch-headless/README.md`](images/arch-headless/README.md).
 
 ## Features
 
-- **Boots unattended to SSH.** `sshd` and a USB NCM gadget come up at boot;
+- **Unattended boot to SSH.** `sshd` and the USB NCM gadget come up at boot;
   the host gets `172.16.42.2` and the phone answers on `172.16.42.1`.
 - **Panel off, power key ignored.** `screen-off.service` unbinds fbcon and
-  blanks the framebuffer; `logind` is told to ignore the power key. A long
-  (~10 s) press still powers the phone off in hardware.
-- **WiFi via NetworkManager + iwd.** DHCP or a static address, with
-  `autoconnect` and priority per profile. Interface naming and driver quirks
-  are documented in [`images/arch-headless/README.md`](images/arch-headless/README.md).
-- **sing-box proxy service and LAN gateway (optional).** `sing-box.service`
-  runs sing-box as the unprivileged `sing-box` user with
-  `/etc/sing-box/config.json`. The tracked config is a direct-only template;
-  real upstreams and credentials stay on the device. The mixed proxy listens
-  on `127.0.0.1:7080`, the API/dashboard listens on `0.0.0.0:9090` (protected
-  by an on-device secret), and `sing-box-gateway.service` redirects LAN
-  TCP/DNS into sing-box using `iptables-legacy`.
-- **No full-upgrade surprises.** The image pins the working package set and
-  avoids replacing OpenSSH underneath a live SSH session.
+  blanks the framebuffer; logind is configured to ignore the power key. A
+  ~10 s long press still powers the phone off in hardware.
+- **WiFi via NetworkManager + iwd.** Supports DHCP or a static address, with
+  `autoconnect` control per profile. Interface and driver quirks are
+  documented in the detailed notes.
+- **sing-box proxy and LAN gateway (optional).**
+  - `sing-box.service` runs the official `sing-box` binary as the unprivileged
+    `sing-box` user with `/etc/sing-box/config.json`. The tracked config is a
+    direct-only template; real upstreams, subscriptions and credentials stay
+    on the device.
+  - The mixed proxy listens on `127.0.0.1:7080`, a `redirect` inbound on
+    `0.0.0.0:9797`, a DNS inbound on `0.0.0.0:1053`, and the API/dashboard on
+    `0.0.0.0:9090` (protected by an on-device secret).
+  - The SagerNet dashboard is served at `http://<device>:9090/dashboard/` from
+    files downloaded into `/var/lib/sing-box/dashboard`.
+  - `sing-box-gateway.service` applies `iptables-legacy` rules (this kernel
+    lacks the nft modules needed for nftables) that redirect LAN DNS and TCP
+    into sing-box and masquerade traffic out `wlan0`.
+  - The old `mihomo` service is disabled/removed; its script and empty config
+    template remain only for manual rollback.
+- **No full-upgrade surprises.** Installs on the live device are targeted;
+  a blind `pacman -Syu` is not used because it can replace OpenSSH and other
+  core packages underneath a live SSH session.
+- **No secrets in git.** Passwords, WiFi profiles, proxy upstreams,
+  subscription URLs and API secrets are not committed.
 
 ## Repository layout
 
+Only small, hand-written scripts and configuration are tracked:
+
 ```
+AGENTS.md                        agent/contributor rules and conventions
+README.md                        this overview
 build-arch/
-  assemble-userdata.py   # build the child-GPT userdata image (sparse output)
-  configure-rootfs.sh    # users, sshd, fstab, usb0 networkd unit, mirror
-  sparse_tools.py        # helpers used by assemble-userdata.py
-  rootfs/                # local rootfs working copy (mostly untracked)
-    etc/...              # overrides: NM, iwd, sing-box, logind
-    usr/local/sbin/...   # sing-box-gateway.sh, legacy mihomo-gateway.sh, screen-off.sh
+  assemble-userdata.py           build the child-GPT userdata image (sparse)
+  configure-rootfs.sh            users, sshd, fstab, usb0 networkd unit, mirror
+  sparse_tools.py                helpers used by assemble-userdata.py
+  rootfs/                        rootfs working copy (ignored)
+    etc/NetworkManager/...       tracked NM/iwd overrides
+    etc/sing-box/config.json     direct-only sing-box template
+    etc/mihomo/config.yaml       legacy empty mihomo template
+    etc/systemd/...              sing-box, gateway, screen-off, logind units
+    etc/network/...              USB gadget networkd config
+    usr/local/sbin/...           gateway and screen-off scripts
 images/arch-headless/
-  README.md              # detailed build/flash/network notes
-  flash-userdata.sh      # checksum + fastboot flash helper
+  README.md                      detailed build, boot, network and quirks notes
+  flash-userdata.sh              checksum + fastboot helper
 ```
 
-Disk images, the extracted rootfs, downloaded tarballs and the compiled
+Disk images, the extracted ALARM rootfs, downloaded tarballs and compiled
 upstream sources (`build-mihomo/`, `build-yay/`, `pmaports-capricorn/`) are
-**not** committed — they are several GiB and are rebuilt locally. See
-`.gitignore`. Only the small, hand-written configuration files under
-`build-arch/rootfs` are tracked.
+ignored because the working tree is many GiB; see `.gitignore`.
 
 ## Quick start
 
-Prerequisites: `python3`, `bsdtar`/`libarchive`, `e2fsprogs`, `android-tools`
-(fastboot), and a host with the fastboot USB rules.
+Host prerequisites: `python3`, `bsdtar`/`libarchive`, `e2fsprogs`,
+`android-tools` (`fastboot`), and the udev rules for fastboot access.
 
 ```sh
 cd build-arch
@@ -67,70 +88,98 @@ mkdir -p rootfs
 bsdtar -xpf ArchLinuxARM-aarch64-latest.tar.gz -C rootfs
 
 ./configure-rootfs.sh rootfs '<your-password>'
-# ... install packages / overlay configs, then create rootfs.img ...
+
+# Install the needed packages and overlay the tracked rootfs configuration
+# (see images/arch-headless/README.md), then create the root filesystem:
+rm -f rootfs.img
+truncate -s 8G rootfs.img
+mkfs.ext4 -F -L pmOS_root -U 8eff3199-53fb-4625-93b4-4db4a54b893f \
+  -d rootfs rootfs.img
+
 python3 assemble-userdata.py \
-    --bootpart bootpart.bin \
-    --rootfs  rootfs.img \
-    --raw     userdata.raw \
-    --sparse  userdata.img
+  --bootpart bootpart.bin \
+  --rootfs  rootfs.img \
+  --raw     userdata.raw \
+  --sparse  userdata.img
 ```
 
-The exact package list, the `rootfs.img` creation step and the boot-partition
-extraction are described in
-[`images/arch-headless/README.md`](images/arch-headless/README.md).
+`bootpart.bin` is the phone's existing `pmOS_boot` partition extracted from
+`userdata`. The detailed notes cover the package set, static WiFi profile
+layout and kernel modules.
 
 ## Flashing
 
 ```sh
 cd images/arch-headless
-./flash-userdata.sh        # verifies userdata.img.sha256, then fastboot flash userdata
+./flash-userdata.sh
 ```
 
-Put the phone in fastboot first (`adb reboot bootloader`, or power + volume
-down). Only `userdata` is written; `boot` is untouched. To restore the
-previous Android/postmarketOS install, flash the original `userdata` image
-back.
+The script verifies `userdata.img.sha256`, then flashes only `userdata` via
+`fastboot` (put the phone in fastboot first with `adb reboot bootloader`, or
+power + volume-down). Flashing takes roughly 20 minutes because the sparse
+image caps zero runs at 64 MiB for this bootloader. `boot` and `recovery` are
+not touched. To restore another installation, flash its original `userdata`
+image instead.
+
+## Booting and kernels
+
+- The verified postmarketOS `6.2.0` boot image is kept as `boot.img`; a
+  no-splash variant (`boot-nosplash.img`) blanks the `quiet splash` cmdline
+  tokens so the initramfs does not start plymouth.
+- The live device currently runs the locally built mainline
+  `6.19.5-msm8996-capricorn` test image (`boot-6.19.5-nosplash.img`, same
+  pmOS initramfs and cmdline treatment). Its 394 modules are installed under
+  `/usr/lib/modules/6.19.5-msm8996-capricorn`, and the config keeps
+  `NETFILTER_XTABLES_LEGACY` / `ip_tables` / `iptable_nat` for the gateway.
+- Rollback is `fastboot flash boot boot-nosplash.img` (6.2 no-splash) or
+  `fastboot flash boot boot.img` (pristine 6.2). Boot images are local build
+  artifacts and are not committed.
 
 ## Networking
 
-- USB: the pmOS initramfs and `systemd-networkd` both provide the gadget
-  network; the phone is `172.16.42.1/24`.
-- WiFi: NetworkManager uses iwd as its backend. Profiles are stored on the
-  device only — this repository intentionally contains **no SSIDs or PSKs**.
-- Static addressing, gateway and DNS are configured per NetworkManager
-  profile; a `/24` example is shown in the detailed notes.
+- **USB:** the pmOS initramfs and `systemd-networkd` provide the NCM gadget on
+  `172.16.42.1/24`.
+- **WiFi:** NetworkManager uses iwd as its backend. Profiles are stored only
+  on the device; the repository contains no SSIDs or PSKs. Static IPv4/IPv6
+  settings are part of the live NetworkManager profile.
+- **Hardware state on this unit:** 2.4 GHz receive is dead; 5 GHz receive is
+  weak but usable; certain firmware/regdomain details are kernel-specific.
+  See the hardware notes in
+  [`images/arch-headless/README.md`](images/arch-headless/README.md).
 
-### sing-box service
+### sing-box and LAN gateway
 
-`sing-box.service` (enabled) runs
-`sing-box -D /var/lib/sing-box -c /etc/sing-box/config.json run` as
-`sing-box:sing-box`. The live config exposes the mixed proxy on
-`127.0.0.1:7080` and the sing-box API/dashboard on `0.0.0.0:9090`; upstream
-nodes, subscriptions, the API secret and private DNS choices live only on
-the device. Remote rule-set files under `/etc/sing-box/rules` are owned by
-`sing-box` so they can be refreshed at runtime.
+`sing-box.service` runs:
 
-The dashboard is the upstream
-[SagerNet/sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard),
-downloaded into `/var/lib/sing-box/dashboard` and served at
-`http://<device>:9090/dashboard/`. The tracked `config.json` is a direct-only
-template with a placeholder API secret; `sing-box-gateway.service` (enabled)
-applies the same legacy-iptables LAN rules as the old gateway:
-`sing-box-gateway.sh up` enables forwarding, redirects LAN DNS to port `1053`
-and other TCP to the `redirect` inbound on port `9797`, and masquerades out
-`wlan0`. The old `mihomo.service` and `mihomo-gateway.service` units are
-removed and no mihomo process starts at boot; the legacy
-`mihomo-gateway.sh` script and `/etc/mihomo` files remain only for manual
-rollback/reference.
+```
+sing-box -D /var/lib/sing-box -c /etc/sing-box/config.json run
+```
 
-## Hardware notes
+as `sing-box:sing-box`. The live config exposes the mixed proxy on
+`127.0.0.1:7080`, a `redirect` inbound on `0.0.0.0:9797`, a `direct` DNS
+inbound on `0.0.0.0:1053`, and a `services` API on `0.0.0.0:9090` with a
+generated secret and dashboard enabled. Remote rule-set files under
+`/etc/sing-box/rules` are owned by `sing-box` so they can be updated at
+runtime.
 
-This unit's WiFi is degraded: 2.4 GHz receive returns no BSS at all, while
-5 GHz works but only at short range. The `regulatory.db` shipped in the
-firmware package is rejected by the 6.2 kernel, and `ath10k` cannot match
-`board-2.bin` (`subsystem 0000:0000`), so it falls back to the world regdomain
-and `board_file api 1`. All of this, plus the boot/cmdline details, is in
-[`images/arch-headless/README.md`](images/arch-headless/README.md).
+`sing-box-gateway.service` runs `/usr/local/sbin/sing-box-gateway.sh up` at
+boot using `iptables-legacy`: it enables forwarding, redirects LAN DNS
+(UDP/TCP 53) to port `1053`, redirects other TCP to the `redirect` inbound on
+`9797`, and masquerades out `wlan0`. It discovers the WiFi and USB subnets
+from the kernel routing table instead of hard-coding them. Only TCP is
+transparently proxied; UDP/QUIC and ICMP are NATed directly.
+
+The tracking template `/etc/sing-box/config.json` is direct-only with a
+placeholder API secret; do not copy it over a live device config. The detailed
+notes explain the fork-to-upstream migration (`dns.servers[].type: "group"`,
+`initial_path`, `match_only`) and the `pacman` `.pacsave` behavior on upgrades.
+
+## Other on-device services
+
+- `deepseek-harness.service` runs the DeepSeek Harness web UI as `alarm` on
+  the device WiFi address (port `3080`), restarting until WiFi is ready. The
+  access token is printed to the journal on each start; see the detailed
+  notes.
 
 ## Credentials
 
@@ -140,8 +189,9 @@ Nothing secret is committed:
 - WiFi profiles, SSIDs and PSKs stay on the device;
 - the tracked `sing-box` config is a direct-only template with a placeholder
   API secret;
-- real sing-box upstreams, API secrets and credentials stay on the device;
-- the legacy `mihomo` template ships with an empty proxy list;
+- real sing-box upstreams, subscriptions, API secrets and credentials stay on
+  the device;
+- the legacy `mihomo` template has an empty proxy list;
 - images and the extracted rootfs are ignored by Git.
 
 Treat any image you build as sensitive: it contains an SSH host key and a
