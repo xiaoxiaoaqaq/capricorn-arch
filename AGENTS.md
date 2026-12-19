@@ -1,0 +1,235 @@
+# AGENTS.md
+
+Guidance for automated agents and human contributors working on this
+repository. Read this before changing anything.
+
+## What this project is
+
+A headless Arch Linux ARM (`aarch64`) installation for the Xiaomi Mi 5s
+(`capricorn`). It runs on top of the postmarketOS 6.2.0 kernel/initramfs
+already present in the phone's `boot` partition, and lives entirely in the
+`userdata` partition:
+
+- Android-sparse `userdata` image built from an extracted ALARM rootfs
+- inner GPT with 4096-byte sectors, `pmOS_boot` at LBA 2048 and `pmOS_root`
+  at LBA 124928 (8 GiB), grown to the end of userdata on first boot
+- boots to `multi-user.target`, SSH on the USB gadget network at
+  `172.16.42.1`
+- NetworkManager + iwd for WiFi, optional sing-box local proxy and LAN
+  gateway (the mihomo startup units have been removed)
+
+The repository only tracks small scripts and hand-written configuration.
+Disk images, the extracted rootfs, downloaded tarballs and compiled upstream
+sources are **ignored** (see `.gitignore`) because the working tree is ~18 GiB.
+
+## Hard rules
+
+1. **Never commit credentials or identifying network data.** No login
+   passwords or password hashes, no SSIDs, no WiFi PSKs, no
+   `*.nmconnection` files, no SSH host keys, no tokens, no subscription URLs,
+   no personal home paths (`/home/<user>`). `.gitignore` already excludes the
+   places where these live; do not weaken it.
+2. **Never commit binaries or images.** No `*.img`, `*.raw`, `*.bin`,
+   `*.tar.gz`, firmware, compiled `mihomo`/`yay`, or `pmaports-*`. Verify with
+   `git status --short` and `git ls-files` before committing.
+3. **Do not run a full `pacman -Syu` on a live device.** It replaces OpenSSH
+   and can cut the only remote access path. Targeted installs only.
+4. **Do not touch the `boot` partition or `recovery`** when the task is about
+   the Arch system. `boot.img` is the rollback baseline.
+5. **Do not publish built images.** They contain an SSH host key and a
+   password hash.
+
+## Repository layout
+
+```
+README.md                     project overview (public-facing)
+AGENTS.md                     this file
+build-arch/
+  assemble-userdata.py        builds the sparse userdata image
+  configure-rootfs.sh         users, sshd, fstab, usb0 networkd unit, mirror
+  sparse_tools.py             image helpers
+  rootfs/                     full local rootfs, almost entirely ignored
+    etc/NetworkManager/...    tracked overrides (NM + iwd backend)
+    etc/mihomo/config.yaml    legacy minimal template (empty proxies)
+    etc/sing-box/config.json  direct-only sing-box template (placeholder API secret)
+    etc/systemd/...           sing-box, gateway and screen-off units
+    etc/sysctl.d/...          legacy ip_forward
+    usr/local/sbin/...        sing-box gateway, legacy mihomo gateway, screen-off scripts
+images/arch-headless/
+  README.md                   detailed build/flash/network notes
+  flash-userdata.sh           checksum + fastboot helper
+```
+
+### Tracked-vs-ignored gotcha
+
+`build-arch/rootfs/` is ignored as a whole, but a curated set of files inside
+it is tracked. Git keeps tracked files even when their directory is ignored.
+When **adding** a new file under `build-arch/rootfs/`, use:
+
+```sh
+git add -f build-arch/rootfs/etc/systemd/system/foo.service
+```
+
+Editing already-tracked files works normally (`git add <path>`).
+
+## Build and flash
+
+Prerequisites on the host: `python3`, `bsdtar`/`libarchive`, `e2fsprogs`,
+`android-tools` (`fastboot`). The host is x86_64; everything targets aarch64.
+
+```sh
+cd build-arch
+
+# 1. extract the rootfs (only needed once)
+mkdir -p rootfs
+bsdtar -xpf ArchLinuxARM-aarch64-latest.tar.gz -C rootfs
+
+# 2. configure it (password is a build-time argument, never commit it)
+./configure-rootfs.sh rootfs '<password>'
+
+# 3. build an ext4 image from the rootfs directory
+rm -f rootfs.img
+truncate -s 8G rootfs.img
+mkfs.ext4 -F -L pmOS_root -U 8eff3199-53fb-4625-93b4-4db4a54b893f \
+  -d rootfs rootfs.img
+
+# 4. assemble the sparse userdata image (needs the pmOS boot partition)
+python3 assemble-userdata.py \
+  --bootpart bootpart.bin \
+  --rootfs  rootfs.img \
+  --raw     userdata.raw \
+  --sparse  userdata.img
+```
+
+Flashing writes **only** `userdata`:
+
+```sh
+cd images/arch-headless
+./flash-userdata.sh        # verifies userdata.img.sha256, prompts, flashes
+```
+
+Flashing takes roughly 20 minutes; the sparse image caps zero runs at 64 MiB
+because the bootloader overflows on multi-GiB chunks.
+
+## Working on a live device
+
+The fast iteration loop is to edit the running device over SSH and copy the
+change back into `build-arch/rootfs`, rather than rebuilding and reflashing.
+
+```sh
+# USB gadget network; use an SSH key, never a stored password
+ssh root@172.16.42.1
+
+# deploy a unit file
+scp build-arch/rootfs/etc/systemd/system/sing-box.service root@172.16.42.1:/etc/systemd/system/
+ssh root@172.16.42.1 'systemctl daemon-reload && systemctl restart sing-box'
+```
+
+Never copy the tracked `etc/sing-box/config.json` template over the live
+`/etc/sing-box/config.json`: the live file contains private upstreams.
+After editing units: `systemctl daemon-reload`. After editing the gateway
+rules: `sing-box-gateway.sh down && sing-box-gateway.sh up` (the legacy
+`mihomo-gateway.sh` is kept for rollback only). Always mirror the final state
+back into the repository, and keep file modes correct (`0600` for anything
+with credentials, `0640` for `root:sing-box` config, `0644` for ordinary
+config, `0755` for scripts).
+
+There is no automated test suite. Verification is manual and on-device.
+
+## Platform constraints (do not "fix" these)
+
+- Kernel `6.2.0-msm8996-capricorn` lacks `nft_redir`, `nft_dnat` and
+  `xt_TPROXY`. The gateway therefore uses `iptables-legacy` with
+  `xt_REDIRECT` / `xt_MASQUERADE`. Do not rewrite it for nftables.
+- pacman 7's sandbox needs Landlock, which this kernel does not build.
+  `/etc/pacman.conf` must keep `DisableSandboxFilesystem` and
+  `DisableSandboxSyscalls`.
+- The bootstrapped rootfs uses `SigLevel = Never` and has no initialised
+  GPG keyring.
+- `ath10k` on this device reports `subsystem 0000:0000`, so `board-2.bin`
+  cannot be matched and it falls back to `board_file api 1`. Swapping board
+  files does nothing.
+- The `regulatory.db` from the firmware package is rejected by this kernel
+  ("malformed or signature is missing/invalid"); it falls back to the built-in
+  world regdomain. Replacing it with an older signed DB breaks scanning —
+  leave the stock file alone.
+- This unit's 2.4 GHz receive is dead and 5 GHz is weak but usable. Do not
+  assume dual-band connectivity.
+
+## WiFi and network quirks
+
+- NetworkManager uses iwd as the backend (`/etc/NetworkManager/conf.d/20-iwd.conf`).
+  The netdev only exists while iwd is running; stopping iwd/NM makes `wlan0`
+  disappear. **Never stop iwd or NetworkManager to run a raw `iw scan`** — use
+  `iwctl station <if> scan` / `get-networks`, or create a temporary interface:
+  `iw phy <phy> interface add wlscan type managed`.
+- The interface name may be `wlan0` or `wlan1` depending on PCIe enumeration
+  order; always resolve it via `ls /sys/class/net | grep '^wlan'`.
+- `iw dev <if> scan freq <n>` returns cached results and is unreliable; run a
+  full scan and check the `last seen` field.
+- `txpower 0.00 dBm` is normal for this driver; setting it does not work and is
+  not a bug to chase.
+- Keep WiFi credentials on the device only. Never bake
+  `/etc/NetworkManager/system-connections` into the rootfs or the repo.
+- LAN clients reach the device through the router; USB and WiFi are separate
+  paths. The WiFi subnet is configured only on the device; the gateway scripts
+  discover the interface IPv4 subnet from the kernel routing table.
+
+## sing-box service and legacy mihomo gateway
+
+- `sing-box.service` runs `/usr/bin/sing-box -D /var/lib/sing-box -c
+  /etc/sing-box/config.json run` as `sing-box:sing-box`.
+- Live `/etc/sing-box/config.json` must be `root:sing-box` mode `0640`;
+  `/etc/sing-box/rules` must be owned by `sing-box` so remote rule sets can
+  update. The mixed proxy listens on `127.0.0.1:7080`; the live config also
+  has a `redirect` inbound on `0.0.0.0:9797`, a `direct` DNS inbound on
+  `0.0.0.0:1053`, route rule `inbound: ["dns-in"] -> hijack-dns`, and a
+  `services` entry `type: api` listening on `0.0.0.0:9090` with an on-device
+  secret and `dashboard.enabled: true`. The SagerNet/sing-box-dashboard files
+  are served at `http://<device>:9090/dashboard/` and stored in
+  `/var/lib/sing-box/dashboard`; the live config downloads them with the
+  `rule-download` HTTP client (detour `Proxy`).
+- The tracked `config.json` is a direct-only template with a placeholder API
+  secret. Real upstreams, subscriptions, API secrets and credentials live only
+  on the device.
+- `sing-box-gateway.service` runs `/usr/local/sbin/sing-box-gateway.sh up` as
+  root and uses `iptables-legacy`: it sets `ip_forward`, redirects LAN DNS
+  (UDP/TCP 53) to `1053`, redirects other LAN TCP to `9797`, and masquerades
+  out `wlan0` for both the WiFi and USB gadget subnets. Only TCP is
+  transparently proxied; UDP/QUIC and ICMP are NATed directly.
+- On this network `1.1.1.1:443` is unreachable directly: `dns-direct` uses
+  AliDNS `223.5.5.5:53`, while Cloudflare DoH at `1.1.1.1` is routed through
+  the `Proxy` outbound for `dns-proxy`. Keep `Ads_AWAvenue` out of DNS
+  `reject` rules (its source rule contains `ip_cidr` and triggers the 1.14
+  legacy address-filter warning); route rules still reject it.
+- `mihomo.service` and `mihomo-gateway.service` were removed from
+  `/etc/systemd/system` and disabled. The legacy `/etc/mihomo/config.yaml`
+  template, `/usr/local/sbin/mihomo-gateway.sh` and `10-mihomo-gw.conf`
+  remain only for manual rollback/reference and are not started at boot.
+  Never run both gateway scripts at once; the chains are named
+  `SINGBOX_GW_*` and `MIHOMO_GW_*` respectively.
+
+## Coding conventions
+
+- Device scripts: POSIX `sh`, `set -eu`, no bashisms. Build scripts: `bash`
+  with `set -euo pipefail`. Python: stdlib only, `argparse`, no dependencies.
+- Keep files ASCII except where the existing content is not.
+- Prefer small, focused edits; preserve the existing comment style and
+  ordering in systemd units and configs.
+- Sanity checks before committing:
+  ```sh
+  sh -n build-arch/rootfs/usr/local/sbin/*.sh
+  bash -n build-arch/configure-rootfs.sh images/arch-headless/flash-userdata.sh
+  python3 -m py_compile build-arch/assemble-userdata.py build-arch/sparse_tools.py
+  git status --short
+  ```
+- Commit messages: short imperative subject, blank line, why-focused body.
+
+## Definition of done
+
+- The change is reflected both on the live device and in the tracked files.
+- `git status --short` shows only intended changes, no images or secrets.
+- `git grep` for `psk`, `PreSharedKey`, passwords, SSIDs, tokens and
+  `/home/` finds nothing new.
+- Network/gateway changes are verified on-device (`iw dev ... link`,
+  `ip -4 addr`, `ip route`, a ping to the gateway and to the internet).

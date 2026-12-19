@@ -1,0 +1,42 @@
+# Build artifacts and machine-specific files.
+
+# Disk images, boot blobs and downloaded archives (several GiB in total)
+build-arch/*.img
+build-arch/*.raw
+build-arch/*.bin
+build-arch/*.tar.gz
+build-arch/*.md5
+build-arch/pkgs/
+build-arch/initramfs-raw/
+build-arch/initramfs-x/
+build-arch/__pycache__/
+
+# The full Arch rootfs is a local working copy. Only the hand-written
+# configuration files under build-arch/rootfs are tracked (see the
+# "Repository layout" section of README.md).
+build-arch/rootfs/
+
+# Images are built locally and not committed
+images/**/*.img
+images/**/*.sha256
+images/dtbs/
+images/nura-*/
+
+# Upstream sources compiled locally
+build-mihomo/
+build-yay/
+pmaports-capricorn/
+
+# Local pmbootstrap configuration (absolute paths)
+pmbootstrap-capricorn.cfg
+
+# Editor / OS noise
+.DS_Store
+*.swp
+*~
+
+# Local-only helpers
+build-arch/pacman-aarch64.conf
+build-arch/*.sha256
+images/initramfs
+images/vmlinuz

@@ -1,0 +1,15 @@
+[Unit]
+Description=sing-box LAN gateway (forwarding, NAT, transparent TCP/DNS redirect)
+Documentation=file:/usr/local/sbin/sing-box-gateway.sh
+After=network-online.target sing-box.service
+Wants=network-online.target
+Requires=sing-box.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/sing-box-gateway.sh up
+ExecStop=/usr/local/sbin/sing-box-gateway.sh down
+
+[Install]
+WantedBy=multi-user.target
