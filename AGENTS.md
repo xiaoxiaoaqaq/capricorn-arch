@@ -177,8 +177,16 @@ There is no automated test suite. Verification is manual and on-device.
 
 ## sing-box service and legacy mihomo gateway
 
-- `sing-box.service` runs `/usr/bin/sing-box -D /var/lib/sing-box -c
-  /etc/sing-box/config.json run` as `sing-box:sing-box`.
+- `sing-box.service` runs the official Arch `sing-box` package (1.14.9) as
+  `/usr/bin/sing-box -D /var/lib/sing-box -c /etc/sing-box/config.json run`
+  under `sing-box:sing-box`.
+- The fork was replaced with upstream 1.14.9. Upstream rejects the fork-only
+  `dns.servers[].type: "group"`, uses `initial_path` instead of `path` on
+  remote `route.rule_set`, and dropped `match_only` on route rules.
+- `pacman` upgrades of `sing-box` replace `/etc/sing-box/config.json` with the
+  packaged example and leave the live config as `config.json.pacsave`; after
+  every upgrade, convert and restore the saved file as `root:sing-box 0640`
+  and restart the service.
 - Live `/etc/sing-box/config.json` must be `root:sing-box` mode `0640`;
   `/etc/sing-box/rules` must be owned by `sing-box` so remote rule sets can
   update. The mixed proxy listens on `127.0.0.1:7080`; the live config also

@@ -111,8 +111,8 @@ web UI.
 
 ## sing-box proxy service
 
-The AUR package `sing-box-ref1nd-bin` (1.14.3.reF1nd) is installed and
-enabled as `/etc/systemd/system/sing-box.service`:
+The official Arch `sing-box` package (1.14.9) is installed and enabled as
+`/etc/systemd/system/sing-box.service`:
 
 ```
 sing-box -D /var/lib/sing-box -c /etc/sing-box/config.json run
@@ -124,7 +124,8 @@ and write access only to `/var/lib/sing-box` and `/etc/sing-box/rules`.
 must stay owned by `sing-box` because remote rule-set updates rewrite files
 there. The mixed proxy listens on `127.0.0.1:7080`.
 
-The live config needed these fixes before the service would run:
+The live config originally targeted the `sing-box-ref1nd-bin` fork and needed
+these fixes before the service would run:
 
 - config was `alarm:alarm 640`, unreadable by the `sing-box` service user;
   `/var/lib/sing-box` was also owned by `alarm`
@@ -135,6 +136,22 @@ The live config needed these fixes before the service would run:
 - `Ads_AWAvenue` was removed from the DNS `reject` rule because that source
   rule contains `ip_cidr` and triggered the sing-box 1.14 legacy address
   filter deprecation; `Ads_AWAvenue` is still rejected by the route rules
+
+Replacing the fork with the official 1.14.9 package also required config
+conversion:
+
+- `dns.servers[].type: "group"` is fork-only and rejected upstream; the
+  `dns-proxy` and `dns-direct` groups were flattened into concrete `https`
+  (Cloudflare DoH, detour `Proxy`) and `udp` (AliDNS) servers
+- remote `route.rule_set[].path` was renamed to `initial_path`
+- the fork-only `match_only` field on the `action: resolve` route rule was
+  dropped
+
+`pacman` upgrades of `sing-box` replace `/etc/sing-box/config.json` with the
+packaged example and move the live private config aside as
+`/etc/sing-box/config.json.pacsave`; after any upgrade, convert the saved file
+for the new version, reinstate it as `root:sing-box 0640`, and restart the
+service.
 
 Verified through `http://127.0.0.1:7080`: `www.gstatic.com/generate_204`
 returns 204, `github.com` 200, and `www.baidu.com` 200 via direct. The real
