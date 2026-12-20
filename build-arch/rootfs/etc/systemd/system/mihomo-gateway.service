@@ -1,0 +1,15 @@
+[Unit]
+Description=mihomo LAN gateway (forwarding, NAT, transparent TCP/DNS redirect)
+Documentation=file:/usr/local/sbin/mihomo-gateway.sh
+After=network-online.target mihomo.service
+Wants=network-online.target
+Requires=mihomo.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/mihomo-gateway.sh up
+ExecStop=/usr/local/sbin/mihomo-gateway.sh down
+
+[Install]
+WantedBy=multi-user.target

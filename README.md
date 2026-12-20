@@ -8,9 +8,11 @@ network or WiFi. There is no display manager, desktop or Android.
 
 The live device currently runs the mainline `6.19.5-msm8996-capricorn` test
 kernel (the verified postmarketOS `6.2.0` image remains available for
-rollback) and the official Arch `sing-box` package (`1.14.9`). Only
-`userdata` is written; the `boot` and `recovery` partitions are left alone, so
-rolling back is a matter of flashing the original `userdata` image.
+rollback) with Mihomo Meta (`v1.19.35`) as the active proxy; the official
+Arch `sing-box` package (`1.14.9`) remains installed but its services are
+disabled. Only `userdata` is written; the `boot` and `recovery` partitions
+are left alone, so rolling back is a matter of flashing the original
+`userdata` image.
 
 If you are an automated agent or a new contributor, read
 [`AGENTS.md`](AGENTS.md) first: it has the hard rules, build commands and the
@@ -28,35 +30,30 @@ gateway notes live in
 - **WiFi via NetworkManager + iwd.** Supports DHCP or a static address, with
   `autoconnect` control per profile. Interface and driver quirks are
   documented in the detailed notes.
-- **sing-box proxy and LAN gateway (optional).**
-  - `sing-box.service` runs the official `sing-box` binary as the unprivileged
-    `sing-box` user with `/etc/sing-box/config.json`. The tracked config is a
-    direct-only template; real upstreams, subscriptions and credentials stay
-    on the device.
-  - The mixed proxy listens on `127.0.0.1:7080`, a `redirect` inbound on
-    `0.0.0.0:9797`, a DNS inbound on `0.0.0.0:1053` (plus dual-stack
-    `::`:53), a `tun` inbound (`sb-tun`, `auto_route`) for IPv4 UDP, and the
-    API/dashboard on `0.0.0.0:9090` (protected by an on-device secret). The
-    live DNS rules return empty `AAAA` answers only for proxied/foreign names,
-    so CN/direct sites keep IPv6 while proxied destinations stay on IPv4.
-  - The SagerNet dashboard is served at `http://<device>:9090/dashboard/` from
-    files downloaded into `/var/lib/sing-box/dashboard`.
-  - `sing-box-gateway.service` applies `iptables-legacy` rules (this kernel
-    lacks the nft modules needed for nftables) that redirect LAN DNS and TCP
-    into sing-box and masquerade traffic out `wlan0`. Remaining IPv4 UDP
-    (games, VoIP, QUIC, etc.) is captured by the TUN inbound and proxied
-    through the same routing rules. X's image hosts (`pbs`/`abs`/`ton.twimg.com`)
-    resolve to Fastly `151.101.88.159`, which does not answer QUIC; LAN
-    UDP/443 to that IP is redirected to an unused local UDP port so the kernel
-    returns ICMP port-unreachable and the app falls back to TCP immediately.
-    ICMP and IPv6 UDP stay direct. LAN clients can keep IPv6 enabled, but must
-    use the phone for DNS (its IPv4 or fixed IPv6 address, not the router's
-    IPv6 RDNSS); otherwise IPv6 DNS to the router returns poisoned Google/X
-    answers and bypasses the phone, and direct IPv6 traffic is not proxied.
-    Keep router IPv6 working for CN/direct sites while proxied names resolve
-    to IPv4 and use the phone's proxy.
-  - The old `mihomo` service is disabled/removed; its script and empty config
-    template remain only for manual rollback.
+- **mihomo proxy and LAN gateway (optional).**
+  - `mihomo.service` runs `/usr/local/bin/mihomo -d /etc/mihomo` at boot.
+    The tracked config is a direct-only template; real subscriptions,
+    providers, upstreams and credentials stay on the device.
+  - The live config exposes the mixed proxy on `0.0.0.0:7890`, a transparent
+    `redir-port` on `0.0.0.0:9797`, DNS on dual-stack `:53` (TCP+UDP), and
+    the API/UI on `0.0.0.0:9090` with an on-device secret. TUN is disabled.
+    `/etc/systemd/resolved.conf.d/10-no-stub.conf` disables the
+    systemd-resolved stub listener so mihomo can bind port 53;
+    `/etc/resolv.conf` points at `127.0.0.1`.
+  - Live mihomo DNS uses `fake-ip` with `ipv6: false`, so `AAAA` answers are
+    currently empty while mihomo is active. The live subscription provider
+    currently returns a quota-exhausted placeholder node, so direct/CN traffic
+    works while proxied foreign traffic fails until the subscription is
+    reset/updated on the device.
+  - `mihomo-gateway.service` applies `iptables-legacy` rules (this kernel
+    lacks the nft modules needed for nftables) that redirect LAN DNS (UDP/TCP
+    53) to mihomo's port 53, redirect other LAN TCP to the `redir-port` on
+    `9797`, and masquerade traffic out `wlan0` for both the WiFi and USB
+    gadget subnets. Non-DNS LAN UDP is NATed directly and is not proxied.
+- **sing-box disabled fallback.** `sing-box.service` and
+  `sing-box-gateway.service` are disabled and stopped; `sing-box` (`1.14.9`)
+  and its config/scripts remain installed for rollback. The detailed notes
+  preserve its TUN/selective-AAAA configuration and gateway behavior.
 - **No full-upgrade surprises.** Installs on the live device are targeted;
   a blind `pacman -Syu` is not used because it can replace OpenSSH and other
   core packages underneath a live SSH session.
@@ -76,11 +73,11 @@ build-arch/
   sparse_tools.py                helpers used by assemble-userdata.py
   rootfs/                        rootfs working copy (ignored)
     etc/NetworkManager/...       tracked NM/iwd overrides
-    etc/sing-box/config.json     direct-only sing-box template
-    etc/mihomo/config.yaml       legacy empty mihomo template
-    etc/systemd/...              sing-box, gateway, screen-off, logind units
+    etc/sing-box/config.json     direct-only sing-box template (disabled fallback)
+    etc/mihomo/config.yaml       direct-only mihomo template (empty proxies)
+    etc/systemd/...              mihomo, sing-box, gateway, screen-off, logind units
     etc/network/...              USB gadget networkd config
-    usr/local/sbin/...           gateway and screen-off scripts
+    usr/local/sbin/...           mihomo gateway, sing-box gateway, screen-off scripts
 images/arch-headless/
   README.md                      detailed build, boot, network and quirks notes
   flash-userdata.sh              checksum + fastboot helper
@@ -165,56 +162,40 @@ image instead.
   See the hardware notes in
   [`images/arch-headless/README.md`](images/arch-headless/README.md).
 
-### sing-box and LAN gateway
+### Proxy service and LAN gateway (mihomo active, sing-box disabled)
 
-`sing-box.service` runs:
+`mihomo.service` runs:
 
 ```
-sing-box -D /var/lib/sing-box -c /etc/sing-box/config.json run
+/usr/local/bin/mihomo -d /etc/mihomo
 ```
 
-as `sing-box:sing-box`. The live config exposes the mixed proxy on
-`127.0.0.1:7080`, a `redirect` inbound on `0.0.0.0:9797`, `direct` DNS
-inbounds on `0.0.0.0:1053` (`dns-in`) and dual-stack `::`:53 (`dns-local`),
-and a `services` API on `0.0.0.0:9090` with a generated secret and dashboard
-enabled. `/etc/systemd/resolved.conf.d/10-no-stub.conf` disables the
-systemd-resolved stub listener so sing-box can bind port 53 on both families;
-`/etc/resolv.conf` still points at `127.0.0.1`, so local lookups use
-sing-box. The live DNS rules answer `AAAA` empty only for proxied/foreign
-names while preserving CN/direct `AAAA`; IPv6 remains enabled on the phone
-and LAN. Remote rule-set files under `/etc/sing-box/rules` are owned by
-`sing-box` so they can be updated at runtime.
+as root. The live `/etc/mihomo/config.yaml` (mode `0600`) holds the private
+subscription/providers; the tracked template is a direct-only stub with empty
+`proxies`/`proxy-groups` and `MATCH,DIRECT`. Do not copy the template over a
+live device config. Live mihomo listens on mixed proxy `0.0.0.0:7890`,
+`redir-port` `0.0.0.0:9797`, DNS on dual-stack `:53`, and API/UI on
+`0.0.0.0:9090`; `tun.enable` is `false`. Its DNS uses `fake-ip` with
+`ipv6: false`, so `AAAA` answers are empty while it is active.
+`/etc/systemd/resolved.conf.d/10-no-stub.conf` disables the
+systemd-resolved stub listener and `/etc/resolv.conf` points at `127.0.0.1`.
+The live subscription provider currently returns a quota-exhausted
+placeholder node, so proxied foreign traffic fails until the subscription is
+reset/updated on the device; direct/CN traffic and DNS still work.
 
-`sing-box-gateway.service` runs `/usr/local/sbin/sing-box-gateway.sh up` at
-boot using `iptables-legacy`: it enables forwarding, redirects LAN DNS
-(UDP/TCP 53) to port `1053`, redirects other TCP to the `redirect` inbound on
-`9797`, redirects LAN UDP/443 to Fastly `151.101.88.159` (X's `pbs`/`abs`/
-`ton.twimg.com` image hosts, which do not answer QUIC) to an unused local UDP
-port so clients get ICMP port-unreachable and fall back to TCP, and
-masquerades out `wlan0`. It discovers the WiFi and USB subnets from the kernel
-routing table instead of hard-coding them.
+`mihomo-gateway.service` runs `/usr/local/sbin/mihomo-gateway.sh up` at boot
+using `iptables-legacy`: it enables forwarding, redirects LAN DNS (UDP/TCP 53)
+to port `53`, redirects other LAN TCP to `9797`, and masquerades out `wlan0`
+for the WiFi and USB gadget subnets. Non-DNS LAN UDP is NATed directly and is
+not proxied.
 
-The `tun` inbound (`sb-tun`, address `172.19.0.1/30`, `auto_route: true`,
-`stack: mixed`) captures the remaining IPv4 UDP traffic (other than DNS and
-UDP/443 to that IP), including QUIC to other hosts, so it follows the same
-route rules as TCP; private ranges are excluded from the TUN routes so LAN
-traffic stays local. UDP over the VLESS outbound uses `packet_encoding: xudp`.
-ICMP is not proxied. The TUN inbound relies on `/dev/net/tun` and the
-`CAP_NET_ADMIN` capability already present in `sing-box.service`;
-`auto_redirect` would need nftables and is not enabled.
-
-UDP/443 to `151.101.88.159` is rejected on purpose: the transparent UDP proxy
-cannot relay an upstream ICMP port-unreachable for hosts that do not serve
-QUIC, so the X app would otherwise blackhole image requests until timeout.
-QUIC to other hosts is allowed through the TUN (verified with Cloudflare,
-Google and `video.twimg.com`). The kernel has no `ipt_REJECT` target;
-redirecting that traffic to an unused local port (`65534`) makes the kernel
-send ICMP port-unreachable itself.
-
-The tracking template `/etc/sing-box/config.json` is direct-only with a
-placeholder API secret; do not copy it over a live device config. The detailed
-notes explain the fork-to-upstream migration (`dns.servers[].type: "group"`,
-`initial_path`, `match_only`) and the `pacman` `.pacsave` behavior on upgrades.
+`sing-box.service` and `sing-box-gateway.service` are disabled and stopped,
+with the `sing-box` package, live config and scripts retained for rollback.
+Their notes are preserved in
+[`images/arch-headless/README.md`](images/arch-headless/README.md) (including
+TUN mode and selective `AAAA` behavior). Never run `sing-box-gateway.sh` and
+`mihomo-gateway.sh` at the same time; their chains are `SINGBOX_GW_*` and
+`MIHOMO_GW_*`.
 
 ## Other on-device services
 
@@ -233,7 +214,10 @@ Nothing secret is committed:
   API secret;
 - real sing-box upstreams, subscriptions, API secrets and credentials stay on
   the device;
-- the legacy `mihomo` template has an empty proxy list;
+- the tracked `mihomo` template is a direct-only stub with an empty proxy
+  list; live mihomo subscriptions, providers and credentials stay on the
+  device;
+- the disabled `sing-box` template has an empty/placeholder API secret;
 - images and the extracted rootfs are ignored by Git.
 
 Treat any image you build as sensitive: it contains an SSH host key and a

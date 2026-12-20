@@ -33,12 +33,12 @@ up() {
 		ip_route=$(/usr/bin/ip -4 route show dev "$iface" proto kernel scope link 2>/dev/null || true)
 		net=$(printf '%s\n' "$ip_route" | awk 'NR == 1 { print $1 }')
 		[ -n "$net" ] || continue
-		# DNS goes to mihomo's DNS listener, including queries sent to the
-		# phone's own address (systemd-resolved only listens on loopback).
+		# DNS goes to mihomo's DNS listener on port 53, including queries sent
+		# to the phone's own address.
 		"$IPT" -t nat -A "$CHAIN_PRE" -i "$iface" -s "$net" -p udp --dport 53 \
-			-j REDIRECT --to-ports 1053
+			-j REDIRECT --to-ports 53
 		"$IPT" -t nat -A "$CHAIN_PRE" -i "$iface" -s "$net" -p tcp --dport 53 \
-			-j REDIRECT --to-ports 1053
+			-j REDIRECT --to-ports 53
 		# Other TCP from the LAN goes to mihomo's redir-port; traffic for
 		# the phone's own services is excluded.
 		"$IPT" -t nat -A "$CHAIN_PRE" -i "$iface" -s "$net" \

@@ -15,8 +15,8 @@ already present in the phone's `boot` partition, and lives entirely in the
   at LBA 124928 (8 GiB), grown to the end of userdata on first boot
 - boots to `multi-user.target`, SSH on the USB gadget network at
   `172.16.42.1`
-- NetworkManager + iwd for WiFi, optional sing-box local proxy and LAN
-  gateway (the mihomo startup units have been removed)
+- NetworkManager + iwd for WiFi, mihomo local proxy and LAN gateway
+  (the sing-box services remain installed but are disabled)
 
 The repository only tracks small scripts and hand-written configuration.
 Disk images, the extracted rootfs, downloaded tarballs and compiled upstream
@@ -50,11 +50,11 @@ build-arch/
   sparse_tools.py             image helpers
   rootfs/                     full local rootfs, almost entirely ignored
     etc/NetworkManager/...    tracked overrides (NM + iwd backend)
-    etc/mihomo/config.yaml    legacy minimal template (empty proxies)
-    etc/sing-box/config.json  direct-only sing-box template (placeholder API secret)
-    etc/systemd/...           sing-box, gateway and screen-off units
-    etc/sysctl.d/...          legacy ip_forward
-    usr/local/sbin/...        sing-box gateway, legacy mihomo gateway, screen-off scripts
+    etc/mihomo/config.yaml    minimal mihomo template (empty proxies)
+    etc/sing-box/config.json  direct-only sing-box template (disabled fallback)
+    etc/systemd/...           mihomo, sing-box, gateway and screen-off units
+    etc/sysctl.d/...          mihomo ip_forward
+    usr/local/sbin/...        mihomo gateway, sing-box gateway, screen-off scripts
 images/arch-headless/
   README.md                   detailed build/flash/network notes
   flash-userdata.sh           checksum + fastboot helper
@@ -121,18 +121,25 @@ change back into `build-arch/rootfs`, rather than rebuilding and reflashing.
 ssh root@172.16.42.1
 
 # deploy a unit file
-scp build-arch/rootfs/etc/systemd/system/sing-box.service root@172.16.42.1:/etc/systemd/system/
-ssh root@172.16.42.1 'systemctl daemon-reload && systemctl restart sing-box'
+scp build-arch/rootfs/etc/systemd/system/mihomo.service root@172.16.42.1:/etc/systemd/system/
+ssh root@172.16.42.1 'systemctl daemon-reload && systemctl restart mihomo'
+
+# deploy the tracked gateway script
+scp build-arch/rootfs/usr/local/sbin/mihomo-gateway.sh root@172.16.42.1:/usr/local/sbin/
 ```
 
-Never copy the tracked `etc/sing-box/config.json` template over the live
-`/etc/sing-box/config.json`: the live file contains private upstreams.
-After editing units: `systemctl daemon-reload`. After editing the gateway
-rules: `sing-box-gateway.sh down && sing-box-gateway.sh up` (the legacy
-`mihomo-gateway.sh` is kept for rollback only). Always mirror the final state
-back into the repository, and keep file modes correct (`0600` for anything
-with credentials, `0640` for `root:sing-box` config, `0644` for ordinary
-config, `0755` for scripts).
+Never copy the tracked `etc/mihomo/config.yaml` template over the live
+`/etc/mihomo/config.yaml`: the live file contains private subscriptions,
+providers and credentials. Likewise never copy the tracked
+`etc/sing-box/config.json` template over the live file (kept as disabled
+fallback). Test a live mihomo config change with
+`/usr/local/bin/mihomo -t -d /etc/mihomo` before restarting. After editing
+units: `systemctl daemon-reload`. After editing the gateway rules:
+`mihomo-gateway.sh down && mihomo-gateway.sh up` (the `sing-box-gateway.sh`
+fallback must not run at the same time). Always mirror the final state back
+into the repository, and keep file modes correct (`0600` for live mihomo
+config and anything with credentials, `0640` for `root:sing-box` config,
+`0644` for ordinary config, `0755` for scripts).
 
 There is no automated test suite. Verification is manual and on-device.
 
@@ -183,7 +190,39 @@ There is no automated test suite. Verification is manual and on-device.
   must reach the phone rather than the router's IPv6 RDNSS, otherwise the
   router's poisoned Google/X answers bypass the proxy.
 
-## sing-box service and legacy mihomo gateway
+## Proxy services (mihomo active, sing-box disabled)
+
+- `mihomo.service` runs `/usr/local/bin/mihomo -d /etc/mihomo` (Mihomo Meta
+  v1.19.35) at boot, and `mihomo-gateway.service` runs
+  `/usr/local/sbin/mihomo-gateway.sh up` as root. Both are enabled and active.
+  `sing-box.service` and `sing-box-gateway.service` are disabled and stopped so
+  their ports and iptables chains do not conflict.
+- Live `/etc/mihomo/config.yaml` is `root:root` mode `0600` and contains the
+  private subscription/providers; the tracked template is a direct-only stub
+  with empty `proxies`/`proxy-groups` and `MATCH,DIRECT`. The live config has
+  `tun.enable: false` and listens on mixed proxy `0.0.0.0:7890`, transparent
+  `redir-port` `0.0.0.0:9797`, DNS on dual-stack `:53` (TCP+UDP), and the
+  API/UI on `0.0.0.0:9090` with an on-device secret. With TUN off, non-DNS LAN
+  UDP is NATed directly rather than proxied. `/etc/resolv.conf` points at
+  `127.0.0.1`, and `/etc/systemd/resolved.conf.d/10-no-stub.conf` disables the
+  systemd-resolved stub listener so mihomo can bind port 53.
+- `mihomo-gateway.sh` uses `iptables-legacy` (the kernel lacks nftables/nft
+  redir modules): it sets `ip_forward`, redirects LAN UDP/TCP 53 to mihomo on
+  `53`, redirects other LAN TCP to `9797`, and masquerades out `wlan0` for
+  both the WiFi and USB gadget subnets. Its chains are `MIHOMO_GW_PREROUTING`
+  and `MIHOMO_GW_POSTROUTING`; the stopped sing-box gateway's `SINGBOX_GW_*`
+  chains are absent.
+- Live mihomo DNS uses `enhanced-mode: fake-ip` with `ipv6: false`, so all
+  `AAAA` answers are currently empty while mihomo is active (unlike the
+  selective `AAAA` rules in the disabled sing-box fallback). The live
+  subscription provider (`First`, cached at `/etc/mihomo/proxies/SNTP.yaml`)
+  currently returns only a quota-exhausted placeholder node; proxied foreign
+  traffic fails until the subscription is reset/updated on the device, while
+  direct/CN traffic and local DNS work. Provider/rule-set pulls also log EOF
+  errors while the upstream proxy node is unusable.
+- The disabled sing-box fallback remains installed with its previous config
+  and scripts for rollback; never run both gateway scripts at once. The
+  following notes describe that fallback:
 
 - `sing-box.service` runs the official Arch `sing-box` package (1.14.9) as
   `/usr/bin/sing-box -D /var/lib/sing-box -c /etc/sing-box/config.json run`
@@ -252,12 +291,10 @@ There is no automated test suite. Verification is manual and on-device.
   the `Proxy` outbound for `dns-proxy`. Keep `Ads_AWAvenue` out of DNS
   `reject` rules (its source rule contains `ip_cidr` and triggers the 1.14
   legacy address-filter warning); route rules still reject it.
-- `mihomo.service` and `mihomo-gateway.service` were removed from
-  `/etc/systemd/system` and disabled. The legacy `/etc/mihomo/config.yaml`
-  template, `/usr/local/sbin/mihomo-gateway.sh` and `10-mihomo-gw.conf`
-  remain only for manual rollback/reference and are not started at boot.
-  Never run both gateway scripts at once; the chains are named
-  `SINGBOX_GW_*` and `MIHOMO_GW_*` respectively.
+- The old `mihomo.service` and `mihomo-gateway.service` units are now active
+  again; the `sing-box` units/scripts/config above are disabled fallback.
+  Never run both gateway scripts at once; the chains are named `SINGBOX_GW_*`
+  and `MIHOMO_GW_*` respectively.
 
 ## Coding conventions
 
