@@ -230,13 +230,16 @@ returns 204, `github.com` returns 200, and `www.baidu.com` returns 200 via
 direct. The real upstream node/subscription and any credentials live only in
 `/etc/sing-box/config.json` on the device; the tracked template is
 direct-only. The live config also has a `redirect` inbound on `0.0.0.0:9797`,
-a `direct` (DNS) inbound on `0.0.0.0:1053`, a `tun` inbound (`sb-tun`) on
-`172.19.0.1/30`, and a route rule `inbound: ["dns-in"] -> hijack-dns`. The
-TUN inbound runs with `auto_route: true`, `stack: mixed`, and excludes
-private IPv4 ranges via `route_exclude_address`; `dns_mode` is `disabled`
-because DNS is handled by the existing rules. Verified on the live device:
-`sing-box check` passes, the listeners and `sb-tun` are up, DNS on `1053`
-resolves, and startup/shutdown is clean with no warnings.
+a `direct` (DNS) inbound on `0.0.0.0:1053` (plus `dns-local` on
+`127.0.0.1:53`), a `tun` inbound (`sb-tun`) on `172.19.0.1/30`, and a route
+rule `inbound: ["dns-in", "dns-local"] -> hijack-dns`. The top DNS rule
+answers `AAAA` queries with an empty predefined `NOERROR` reply, forcing the
+phone and LAN clients onto IPv4. The TUN inbound runs with `auto_route: true`,
+`stack: mixed`, and excludes private IPv4 ranges via
+`route_exclude_address`; `dns_mode` is `disabled` because DNS is handled by
+the existing rules. Verified on the live device: `sing-box check` passes, the
+listeners and `sb-tun` are up, DNS on `1053` resolves (with empty `AAAA`),
+and startup/shutdown is clean with no warnings.
 
 With `auto_route`, sing-box installs policy rules in the 9000 range and a
 route table (`2022`) whose entries bypass the private ranges. Local host
@@ -283,6 +286,13 @@ to the phone's WiFi address on port 53 returns answers, HTTP/HTTPS goes
 through `redirect-in` and the configured proxy outbound for proxied domains
 while Chinese domains use `direct`; another LAN client is also seen arriving
 through `redirect-in`. The service applies 14 `SINGBOX_GW_*` rules.
+
+Clients must have IPv6 disabled (or LAN IPv6/RDNSS disabled on the router)
+and use the phone as their IPv4 gateway/DNS. The phone is only the clients'
+IPv4 gateway: their IPv6 DNS queries and IPv6 connections still go directly to
+the router, bypassing the phone, and the router's IPv6 DNS poisons Google/X
+answers. Once IPv6 is out of the way, sing-box's empty-`AAAA` DNS rule keeps
+them on the proxied IPv4 path. Flush client DNS caches after switching.
 
 IPv4 UDP that is not DNS or UDP/443 to `151.101.88.159` bypasses the iptables
 redirect and enters the `tun-in` inbound through `auto_route` instead, so it

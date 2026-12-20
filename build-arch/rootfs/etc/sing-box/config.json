@@ -12,6 +12,15 @@
         "server_port": 53
       }
     ],
+    "rules": [
+      {
+        "query_type": [
+          "AAAA"
+        ],
+        "action": "predefined",
+        "answer": []
+      }
+    ],
     "final": "dns-direct",
     "strategy": "prefer_ipv4"
   },
@@ -54,6 +63,12 @@
       "listen_port": 1053
     },
     {
+      "type": "direct",
+      "tag": "dns-local",
+      "listen": "127.0.0.1",
+      "listen_port": 53
+    },
+    {
       "type": "tun",
       "tag": "tun-in",
       "interface_name": "sb-tun",
@@ -93,7 +108,8 @@
     "rules": [
       {
         "inbound": [
-          "dns-in"
+          "dns-in",
+          "dns-local"
         ],
         "action": "hijack-dns"
       },

@@ -34,9 +34,11 @@ gateway notes live in
     direct-only template; real upstreams, subscriptions and credentials stay
     on the device.
   - The mixed proxy listens on `127.0.0.1:7080`, a `redirect` inbound on
-    `0.0.0.0:9797`, a DNS inbound on `0.0.0.0:1053`, a `tun` inbound
-    (`sb-tun`, `auto_route`) for UDP, and the API/dashboard on `0.0.0.0:9090`
-    (protected by an on-device secret).
+    `0.0.0.0:9797`, a DNS inbound on `0.0.0.0:1053` (and `127.0.0.1:53`), a
+    `tun` inbound (`sb-tun`, `auto_route`) for UDP, and the API/dashboard on
+    `0.0.0.0:9090` (protected by an on-device secret). The DNS rule answers
+    `AAAA` queries empty (`NOERROR`/no data) so clients stay on the proxied
+    IPv4 path.
   - The SagerNet dashboard is served at `http://<device>:9090/dashboard/` from
     files downloaded into `/var/lib/sing-box/dashboard`.
   - `sing-box-gateway.service` applies `iptables-legacy` rules (this kernel
@@ -47,7 +49,10 @@ gateway notes live in
     resolve to Fastly `151.101.88.159`, which does not answer QUIC; LAN
     UDP/443 to that IP is redirected to an unused local UDP port so the kernel
     returns ICMP port-unreachable and the app falls back to TCP immediately.
-    ICMP and IPv6 UDP stay direct.
+    ICMP and IPv6 UDP stay direct. LAN clients must use the phone as their
+    IPv4 DNS/gateway and disable IPv6 (or disable LAN IPv6/RDNSS on the
+    router); otherwise IPv6 DNS from the router bypasses the phone and returns
+    poisoned Google/X answers, and direct IPv6 traffic fails.
   - The old `mihomo` service is disabled/removed; its script and empty config
     template remain only for manual rollback.
 - **No full-upgrade surprises.** Installs on the live device are targeted;
@@ -163,11 +168,12 @@ sing-box -D /var/lib/sing-box -c /etc/sing-box/config.json run
 ```
 
 as `sing-box:sing-box`. The live config exposes the mixed proxy on
-`127.0.0.1:7080`, a `redirect` inbound on `0.0.0.0:9797`, a `direct` DNS
-inbound on `0.0.0.0:1053`, and a `services` API on `0.0.0.0:9090` with a
-generated secret and dashboard enabled. Remote rule-set files under
-`/etc/sing-box/rules` are owned by `sing-box` so they can be updated at
-runtime.
+`127.0.0.1:7080`, a `redirect` inbound on `0.0.0.0:9797`, `direct` DNS
+inbounds on `0.0.0.0:1053` (`dns-in`) and `127.0.0.1:53` (`dns-local`), and a
+`services` API on `0.0.0.0:9090` with a generated secret and dashboard
+enabled. The top DNS rule returns an empty `NOERROR` answer for `AAAA`
+queries, forcing IPv4. Remote rule-set files under `/etc/sing-box/rules` are
+owned by `sing-box` so they can be updated at runtime.
 
 `sing-box-gateway.service` runs `/usr/local/sbin/sing-box-gateway.sh up` at
 boot using `iptables-legacy`: it enables forwarding, redirects LAN DNS

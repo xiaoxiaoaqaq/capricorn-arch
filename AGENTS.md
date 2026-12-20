@@ -190,15 +190,19 @@ There is no automated test suite. Verification is manual and on-device.
 - Live `/etc/sing-box/config.json` must be `root:sing-box` mode `0640`;
   `/etc/sing-box/rules` must be owned by `sing-box` so remote rule sets can
   update. The mixed proxy listens on `127.0.0.1:7080`; the live config also
-  has a `redirect` inbound on `0.0.0.0:9797`, a `direct` DNS inbound on
-  `0.0.0.0:1053`, a `tun` inbound (`sb-tun`, `172.19.0.1/30`, `auto_route`,
-  `stack: mixed`, `dns_mode: disabled`, private IPv4 ranges in
-  `route_exclude_address`), route rule `inbound: ["dns-in"] -> hijack-dns`,
-  and a `services` entry `type: api` listening on `0.0.0.0:9090` with an
-  on-device secret and `dashboard.enabled: true`. The SagerNet/sing-box-dashboard
-  files are served at `http://<device>:9090/dashboard/` and stored in
-  `/var/lib/sing-box/dashboard`; the live config downloads them with the
-  `rule-download` HTTP client (detour `Proxy`).
+  has a `redirect` inbound on `0.0.0.0:9797`, `direct` DNS inbounds on
+  `0.0.0.0:1053` (`dns-in`) and `127.0.0.1:53` (`dns-local`), a `tun` inbound
+  (`sb-tun`, `172.19.0.1/30`, `auto_route`, `stack: mixed`,
+  `dns_mode: disabled`, private IPv4 ranges in `route_exclude_address`),
+  route rule `inbound: ["dns-in", "dns-local"] -> hijack-dns`, and a
+  `services` entry `type: api` listening on `0.0.0.0:9090` with an on-device
+  secret and `dashboard.enabled: true`. The top DNS rule answers every `AAAA`
+  query with an empty predefined `NOERROR` reply so the phone and LAN clients
+  use IPv4 only (its IPv6 path and the kernel's IPv6 NAT are unusable for the
+  proxy). The SagerNet/sing-box-dashboard files are served at
+  `http://<device>:9090/dashboard/` and stored in `/var/lib/sing-box/dashboard`;
+  the live config downloads them with the `rule-download` HTTP client (detour
+  `Proxy`).
 - The tracked `config.json` is a direct-only template with a placeholder API
   secret. Real upstreams, subscriptions, API secrets and credentials live only
   on the device.
@@ -212,7 +216,13 @@ There is no automated test suite. Verification is manual and on-device.
   subnets. Remaining IPv4 UDP (other than DNS and UDP/443 to that IP) is
   captured by the `tun` inbound via `auto_route` and follows the same route
   rules as TCP; this includes QUIC to other hosts. VLESS uses
-  `packet_encoding: xudp`. ICMP and IPv6 UDP are not proxied. `auto_redirect`
+  `packet_encoding: xudp`. ICMP and IPv6 UDP are not proxied. Clients that
+  keep IPv6 enabled bypass the phone entirely for IPv6 DNS and traffic (the
+  phone is only their IPv4 gateway; the router still hands out IPv6 RA/DNS and
+  poisons Google/X over IPv6 DNS), and client-side stale DNS can also cache
+  those answers. Have clients disable IPv6 (or turn off LAN IPv6/RDNSS on the
+  router) and use the phone for IPv4 DNS/gateway; the empty-AAAA rule in
+  sing-box then keeps them on the proxied IPv4 path. `auto_redirect`
   must stay off because it requires nftables (`CONFIG_TUN=y` and the unit's
   existing `CAP_NET_ADMIN` are enough for the TUN inbound). The kernel has no
   `ipt_REJECT` target; the `REDIRECT` to `65534` is the substitute for
