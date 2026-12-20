@@ -35,17 +35,17 @@ gateway notes live in
     on the device.
   - The mixed proxy listens on `127.0.0.1:7080`, a `redirect` inbound on
     `0.0.0.0:9797`, a DNS inbound on `0.0.0.0:1053` (plus dual-stack
-    `::`:53), and the API/dashboard on `0.0.0.0:9090` (protected by an
-    on-device secret). TUN mode is off (no `tun` inbound). The live DNS rules
-    return empty `AAAA` answers only for proxied/foreign names, so CN/direct
-    sites keep IPv6 while proxied destinations stay on IPv4.
+    `::`:53), a `tun` inbound (`sb-tun`, `auto_route`) for IPv4 UDP, and the
+    API/dashboard on `0.0.0.0:9090` (protected by an on-device secret). The
+    live DNS rules return empty `AAAA` answers only for proxied/foreign names,
+    so CN/direct sites keep IPv6 while proxied destinations stay on IPv4.
   - The SagerNet dashboard is served at `http://<device>:9090/dashboard/` from
     files downloaded into `/var/lib/sing-box/dashboard`.
   - `sing-box-gateway.service` applies `iptables-legacy` rules (this kernel
     lacks the nft modules needed for nftables) that redirect LAN DNS and TCP
-    into sing-box and masquerade traffic out `wlan0`. With TUN mode off,
-    remaining IPv4 UDP (games, VoIP, QUIC, etc., other than DNS) is NATed
-    directly and is not proxied. X's image hosts (`pbs`/`abs`/`ton.twimg.com`)
+    into sing-box and masquerade traffic out `wlan0`. Remaining IPv4 UDP
+    (games, VoIP, QUIC, etc.) is captured by the TUN inbound and proxied
+    through the same routing rules. X's image hosts (`pbs`/`abs`/`ton.twimg.com`)
     resolve to Fastly `151.101.88.159`, which does not answer QUIC; LAN
     UDP/443 to that IP is redirected to an unused local UDP port so the kernel
     returns ICMP port-unreachable and the app falls back to TCP immediately.
@@ -194,17 +194,22 @@ port so clients get ICMP port-unreachable and fall back to TCP, and
 masquerades out `wlan0`. It discovers the WiFi and USB subnets from the kernel
 routing table instead of hard-coding them.
 
-TUN mode is off: the live config has no `tun` inbound, so there is no
-`sb-tun` interface or `auto_route` rules. IPv4 UDP that is not DNS or UDP/443
-to `151.101.88.159` falls through the iptables redirect and is NATed directly
-out `wlan0`; it is not proxied. ICMP and IPv6 UDP also stay direct. The
-kernel lacks nftables/nft `redir`/`xt_TPROXY` and `ipt_REJECT`; if TUN mode
-is re-enabled later, `auto_redirect` must stay off.
+The `tun` inbound (`sb-tun`, address `172.19.0.1/30`, `auto_route: true`,
+`stack: mixed`) captures the remaining IPv4 UDP traffic (other than DNS and
+UDP/443 to that IP), including QUIC to other hosts, so it follows the same
+route rules as TCP; private ranges are excluded from the TUN routes so LAN
+traffic stays local. UDP over the VLESS outbound uses `packet_encoding: xudp`.
+ICMP is not proxied. The TUN inbound relies on `/dev/net/tun` and the
+`CAP_NET_ADMIN` capability already present in `sing-box.service`;
+`auto_redirect` would need nftables and is not enabled.
 
-UDP/443 to `151.101.88.159` is redirected to an unused local port so the
-kernel returns ICMP port-unreachable and the X app immediately falls back to
-TCP: that host does not answer QUIC, and waiting on a silent QUIC attempt
-would otherwise hang image requests until timeout.
+UDP/443 to `151.101.88.159` is rejected on purpose: the transparent UDP proxy
+cannot relay an upstream ICMP port-unreachable for hosts that do not serve
+QUIC, so the X app would otherwise blackhole image requests until timeout.
+QUIC to other hosts is allowed through the TUN (verified with Cloudflare,
+Google and `video.twimg.com`). The kernel has no `ipt_REJECT` target;
+redirecting that traffic to an unused local port (`65534`) makes the kernel
+send ICMP port-unreachable itself.
 
 The tracking template `/etc/sing-box/config.json` is direct-only with a
 placeholder API secret; do not copy it over a live device config. The detailed

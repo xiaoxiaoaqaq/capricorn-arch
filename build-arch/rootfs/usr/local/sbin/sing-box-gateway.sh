@@ -48,9 +48,11 @@ up() {
 			-j REDIRECT --to-ports 9797
 		# X's image hosts (pbs/abs/ton.twimg.com) resolve to Fastly
 		# 151.101.88.159, which does not answer QUIC. Force them to fail
-		# fast so the app falls back to TCP. ipt_REJECT is unavailable,
-		# so redirect to an unused local UDP port and let the kernel
-		# answer with ICMP port-unreachable.
+		# fast so the app falls back to TCP: the TUN UDP proxy cannot relay
+		# an upstream ICMP port-unreachable, so QUIC there otherwise hangs
+		# until timeout. Other QUIC (UDP/443) is allowed through the TUN.
+		# ipt_REJECT is unavailable, so redirect to an unused local UDP port
+		# and let the kernel answer with ICMP port-unreachable.
 		"$IPT" -t nat -A "$CHAIN_PRE" -i "$iface" -s "$net" \
 			-p udp --dport 443 -d "$X_QUIC_BLOCK_IP" \
 			-j REDIRECT --to-ports 65534

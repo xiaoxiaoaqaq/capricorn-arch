@@ -199,12 +199,12 @@ There is no automated test suite. Verification is manual and on-device.
   `/etc/sing-box/rules` must be owned by `sing-box` so remote rule sets can
   update. The mixed proxy listens on `127.0.0.1:7080`; the live config also
   has a `redirect` inbound on `0.0.0.0:9797`, `direct` DNS inbounds on
-  `0.0.0.0:1053` (`dns-in`) and `::`/53 (`dns-local`, dual-stack),
+  `0.0.0.0:1053` (`dns-in`) and `::`/53 (`dns-local`, dual-stack), a `tun`
+  inbound (`sb-tun`, `172.19.0.1/30`, `auto_route`, `stack: mixed`,
+  `dns_mode: disabled`, private IPv4 ranges in `route_exclude_address`),
   route rule `inbound: ["dns-in", "dns-local"] -> hijack-dns`, and a
   `services` entry `type: api` listening on `0.0.0.0:9090` with an on-device
-  secret and `dashboard.enabled: true`. TUN mode is off: the live config has
-  no `tun` inbound, no `sb-tun` interface and no auto-route policy rules.
-  `dns-local` can bind dual-stack port
+  secret and `dashboard.enabled: true`. `dns-local` can bind dual-stack port
   53 only because `/etc/systemd/resolved.conf.d/10-no-stub.conf` disables
   systemd-resolved's stub listener; `/etc/resolv.conf` still points at
   `127.0.0.1`, so local lookups go through sing-box. The live DNS rules answer
@@ -228,9 +228,10 @@ There is no automated test suite. Verification is manual and on-device.
   hosts, which do not answer QUIC) to unused local UDP port `65534` so the
   kernel returns ICMP port-unreachable and clients fall back to TCP
   immediately, and masquerades out `wlan0` for both the WiFi and USB gadget
-  subnets. TUN mode is off, so non-DNS IPv4 UDP other than UDP/443 to that IP
-  is NATed directly out `wlan0` and is not proxied; ICMP and IPv6 UDP also
-  stay direct. The phone is
+  subnets. Remaining IPv4 UDP (other than DNS and UDP/443 to that IP) is
+  captured by the `tun` inbound via `auto_route` and follows the same route
+  rules as TCP; this includes QUIC to other hosts. VLESS uses
+  `packet_encoding: xudp`. ICMP and IPv6 UDP are not proxied. The phone is
   only the clients' IPv4 gateway: router-advertised IPv6 DNS (RDNSS) still
   reaches the router and returns poisoned Google/X answers, and direct IPv6
   traffic bypasses the proxy. Clients can keep IPv6 enabled for CN/direct
@@ -239,13 +240,13 @@ There is no automated test suite. Verification is manual and on-device.
   client DNS caches afterwards. The selective `AAAA` rules in sing-box keep
   proxied names on the IPv4 proxy path while preserving CN/direct IPv6. If
   the router cannot advertise the phone as IPv6 DNS, set client DNS manually
-  or disable only LAN IPv6 DNS/RDNSS rather than all IPv6. If TUN mode is
-  ever re-enabled, `auto_redirect` must stay off because it requires
-  nftables (`CONFIG_TUN=y` and the unit's existing `CAP_NET_ADMIN` are
-  enough for a TUN inbound). The kernel has no `ipt_REJECT` target; the
-  `REDIRECT` to `65534` forces immediate TCP fallback for UDP/443 to that
-  IP, which does not serve QUIC and would otherwise blackhole X app image
-  requests until timeout.
+  or disable only LAN IPv6 DNS/RDNSS rather than all IPv6. `auto_redirect`
+  must stay off because it requires nftables (`CONFIG_TUN=y` and the unit's
+  existing `CAP_NET_ADMIN` are enough for the TUN inbound). The kernel has no
+  `ipt_REJECT` target; the `REDIRECT` to `65534` is the substitute for
+  rejecting UDP/443 to that IP, because the TUN proxy cannot relay upstream
+  ICMP port-unreachable for hosts that do not serve QUIC (which blackholes X
+  app image requests).
 - On this network `1.1.1.1:443` is unreachable directly: `dns-direct` uses
   AliDNS `223.5.5.5:53`, while Cloudflare DoH at `1.1.1.1` is routed through
   the `Proxy` outbound for `dns-proxy`. Keep `Ads_AWAvenue` out of DNS
