@@ -7,6 +7,8 @@ set -eu
 IPT=${IPT:-/usr/bin/iptables-legacy}
 CHAIN_PRE=SINGBOX_GW_PREROUTING
 CHAIN_POST=SINGBOX_GW_POSTROUTING
+# Fastly edge IP for pbs/abs/ton.twimg.com; it does not answer QUIC.
+X_QUIC_BLOCK_IP=151.101.88.159
 
 add_jump() {
 	table_chain=$1
@@ -44,14 +46,15 @@ up() {
 		"$IPT" -t nat -A "$CHAIN_PRE" -i "$iface" -s "$net" \
 			-m addrtype ! --dst-type LOCAL -p tcp \
 			-j REDIRECT --to-ports 9797
-		# Reject QUIC (UDP/443) from the LAN so clients fall back to TCP
-		# immediately. The TUN UDP proxy cannot relay an upstream ICMP
-		# port-unreachable for hosts that do not serve QUIC, which otherwise
-		# blackholes the app's image/media requests until they time out.
+		# X's image hosts (pbs/abs/ton.twimg.com) resolve to Fastly
+		# 151.101.88.159, which does not answer QUIC. Force them to fail
+		# fast so the app falls back to TCP: the TUN UDP proxy cannot relay
+		# an upstream ICMP port-unreachable, so QUIC there otherwise hangs
+		# until timeout. Other QUIC (UDP/443) is allowed through the TUN.
 		# ipt_REJECT is unavailable, so redirect to an unused local UDP port
 		# and let the kernel answer with ICMP port-unreachable.
 		"$IPT" -t nat -A "$CHAIN_PRE" -i "$iface" -s "$net" \
-			-m addrtype ! --dst-type LOCAL -p udp --dport 443 \
+			-p udp --dport 443 -d "$X_QUIC_BLOCK_IP" \
 			-j REDIRECT --to-ports 65534
 		"$IPT" -t nat -A "$CHAIN_POST" -o wlan0 -s "$net" -j MASQUERADE
 	done

@@ -205,18 +205,20 @@ There is no automated test suite. Verification is manual and on-device.
 - `sing-box-gateway.service` runs `/usr/local/sbin/sing-box-gateway.sh up` as
   root and uses `iptables-legacy`: it sets `ip_forward`, redirects LAN DNS
   (UDP/TCP 53) to `1053`, redirects other LAN TCP to `9797`, redirects LAN
-  UDP/443 (QUIC) to unused local UDP port `65534` so the kernel returns ICMP
-  port-unreachable and clients fall back to TCP immediately, and masquerades
-  out `wlan0` for both the WiFi and USB gadget subnets. Remaining IPv4 UDP
-  (other than DNS and UDP/443) is captured by the `tun` inbound via
-  `auto_route` and follows the same route rules as TCP; VLESS uses
+  UDP/443 to Fastly `151.101.88.159` (X's `pbs`/`abs`/`ton.twimg.com` image
+  hosts, which do not answer QUIC) to unused local UDP port `65534` so the
+  kernel returns ICMP port-unreachable and clients fall back to TCP
+  immediately, and masquerades out `wlan0` for both the WiFi and USB gadget
+  subnets. Remaining IPv4 UDP (other than DNS and UDP/443 to that IP) is
+  captured by the `tun` inbound via `auto_route` and follows the same route
+  rules as TCP; this includes QUIC to other hosts. VLESS uses
   `packet_encoding: xudp`. ICMP and IPv6 UDP are not proxied. `auto_redirect`
   must stay off because it requires nftables (`CONFIG_TUN=y` and the unit's
   existing `CAP_NET_ADMIN` are enough for the TUN inbound). The kernel has no
   `ipt_REJECT` target; the `REDIRECT` to `65534` is the substitute for
-  rejecting UDP/443, because the TUN proxy cannot relay upstream ICMP
-  port-unreachable for hosts that do not serve QUIC (which blackholes X app
-  image requests).
+  rejecting UDP/443 to that IP, because the TUN proxy cannot relay upstream
+  ICMP port-unreachable for hosts that do not serve QUIC (which blackholes X
+  app image requests).
 - On this network `1.1.1.1:443` is unreachable directly: `dns-direct` uses
   AliDNS `223.5.5.5:53`, while Cloudflare DoH at `1.1.1.1` is routed through
   the `Proxy` outbound for `dns-proxy`. Keep `Ads_AWAvenue` out of DNS
