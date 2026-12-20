@@ -34,13 +34,16 @@ gateway notes live in
     direct-only template; real upstreams, subscriptions and credentials stay
     on the device.
   - The mixed proxy listens on `127.0.0.1:7080`, a `redirect` inbound on
-    `0.0.0.0:9797`, a DNS inbound on `0.0.0.0:1053`, and the API/dashboard on
-    `0.0.0.0:9090` (protected by an on-device secret).
+    `0.0.0.0:9797`, a DNS inbound on `0.0.0.0:1053`, a `tun` inbound
+    (`sb-tun`, `auto_route`) for UDP, and the API/dashboard on `0.0.0.0:9090`
+    (protected by an on-device secret).
   - The SagerNet dashboard is served at `http://<device>:9090/dashboard/` from
     files downloaded into `/var/lib/sing-box/dashboard`.
   - `sing-box-gateway.service` applies `iptables-legacy` rules (this kernel
     lacks the nft modules needed for nftables) that redirect LAN DNS and TCP
-    into sing-box and masquerade traffic out `wlan0`.
+    into sing-box and masquerade traffic out `wlan0`. Remaining UDP (QUIC,
+    games, etc.) is captured by the TUN inbound and proxied through the same
+    routing rules; ICMP stays direct.
   - The old `mihomo` service is disabled/removed; its script and empty config
     template remain only for manual rollback.
 - **No full-upgrade surprises.** Installs on the live device are targeted;
@@ -166,8 +169,16 @@ runtime.
 boot using `iptables-legacy`: it enables forwarding, redirects LAN DNS
 (UDP/TCP 53) to port `1053`, redirects other TCP to the `redirect` inbound on
 `9797`, and masquerades out `wlan0`. It discovers the WiFi and USB subnets
-from the kernel routing table instead of hard-coding them. Only TCP is
-transparently proxied; UDP/QUIC and ICMP are NATed directly.
+from the kernel routing table instead of hard-coding them.
+
+The `tun` inbound (`sb-tun`, address `172.19.0.1/30`, `auto_route: true`,
+`stack: mixed`) captures the remaining IPv4 UDP traffic, including LAN
+forwarded UDP/QUIC, so it follows the same route rules as TCP; private ranges
+are excluded from the TUN routes so LAN traffic stays local. UDP over the
+VLESS outbound uses `packet_encoding: xudp`. ICMP is not proxied. The TUN
+inbound relies on `/dev/net/tun` and the `CAP_NET_ADMIN` capability already
+present in `sing-box.service`; `auto_redirect` would need nftables and is not
+enabled.
 
 The tracking template `/etc/sing-box/config.json` is direct-only with a
 placeholder API secret; do not copy it over a live device config. The detailed

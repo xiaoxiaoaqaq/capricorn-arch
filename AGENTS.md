@@ -191,10 +191,12 @@ There is no automated test suite. Verification is manual and on-device.
   `/etc/sing-box/rules` must be owned by `sing-box` so remote rule sets can
   update. The mixed proxy listens on `127.0.0.1:7080`; the live config also
   has a `redirect` inbound on `0.0.0.0:9797`, a `direct` DNS inbound on
-  `0.0.0.0:1053`, route rule `inbound: ["dns-in"] -> hijack-dns`, and a
-  `services` entry `type: api` listening on `0.0.0.0:9090` with an on-device
-  secret and `dashboard.enabled: true`. The SagerNet/sing-box-dashboard files
-  are served at `http://<device>:9090/dashboard/` and stored in
+  `0.0.0.0:1053`, a `tun` inbound (`sb-tun`, `172.19.0.1/30`, `auto_route`,
+  `stack: mixed`, `dns_mode: disabled`, private IPv4 ranges in
+  `route_exclude_address`), route rule `inbound: ["dns-in"] -> hijack-dns`,
+  and a `services` entry `type: api` listening on `0.0.0.0:9090` with an
+  on-device secret and `dashboard.enabled: true`. The SagerNet/sing-box-dashboard
+  files are served at `http://<device>:9090/dashboard/` and stored in
   `/var/lib/sing-box/dashboard`; the live config downloads them with the
   `rule-download` HTTP client (detour `Proxy`).
 - The tracked `config.json` is a direct-only template with a placeholder API
@@ -203,8 +205,12 @@ There is no automated test suite. Verification is manual and on-device.
 - `sing-box-gateway.service` runs `/usr/local/sbin/sing-box-gateway.sh up` as
   root and uses `iptables-legacy`: it sets `ip_forward`, redirects LAN DNS
   (UDP/TCP 53) to `1053`, redirects other LAN TCP to `9797`, and masquerades
-  out `wlan0` for both the WiFi and USB gadget subnets. Only TCP is
-  transparently proxied; UDP/QUIC and ICMP are NATed directly.
+  out `wlan0` for both the WiFi and USB gadget subnets. Remaining IPv4 UDP
+  (including forwarded LAN QUIC) is captured by the `tun` inbound via
+  `auto_route` and follows the same route rules as TCP; VLESS uses
+  `packet_encoding: xudp`. ICMP and IPv6 UDP are not proxied. `auto_redirect`
+  must stay off because it requires nftables (`CONFIG_TUN=y` and the unit's
+  existing `CAP_NET_ADMIN` are enough for the TUN inbound).
 - On this network `1.1.1.1:443` is unreachable directly: `dns-direct` uses
   AliDNS `223.5.5.5:53`, while Cloudflare DoH at `1.1.1.1` is routed through
   the `Proxy` outbound for `dns-proxy`. Keep `Ads_AWAvenue` out of DNS

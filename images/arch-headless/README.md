@@ -230,10 +230,21 @@ returns 204, `github.com` returns 200, and `www.baidu.com` returns 200 via
 direct. The real upstream node/subscription and any credentials live only in
 `/etc/sing-box/config.json` on the device; the tracked template is
 direct-only. The live config also has a `redirect` inbound on `0.0.0.0:9797`,
-a `direct` (DNS) inbound on `0.0.0.0:1053`, and a route rule
-`inbound: ["dns-in"] -> hijack-dns`. Verified on the live device:
-`sing-box check` passes, all four listeners are up, DNS on `1053` resolves,
-and startup/shutdown is clean with no warnings.
+a `direct` (DNS) inbound on `0.0.0.0:1053`, a `tun` inbound (`sb-tun`) on
+`172.19.0.1/30`, and a route rule `inbound: ["dns-in"] -> hijack-dns`. The
+TUN inbound runs with `auto_route: true`, `stack: mixed`, and excludes
+private IPv4 ranges via `route_exclude_address`; `dns_mode` is `disabled`
+because DNS is handled by the existing rules. Verified on the live device:
+`sing-box check` passes, the listeners and `sb-tun` are up, DNS on `1053`
+resolves, and startup/shutdown is clean with no warnings.
+
+With `auto_route`, sing-box installs policy rules in the 9000 range and a
+route table (`2022`) whose entries bypass the private ranges. Local host
+traffic and LAN forwarded IPv4 traffic therefore enter the TUN unless
+excluded; the VLESS outbound carries UDP using `packet_encoding: xudp`. ICMP
+is not proxied (neither `strict_route` nor `auto_redirect` is enabled).
+`auto_redirect` is intentionally not used because it requires nftables, which
+this kernel lacks.
 
 ### Web UI / dashboard
 
@@ -267,8 +278,18 @@ kernel route instead of hard-coding them. Verified from a LAN host: UDP DNS
 to the phone's WiFi address on port 53 returns answers, HTTP/HTTPS goes
 through `redirect-in` and the configured proxy outbound for proxied domains
 while Chinese domains use `direct`; another LAN client is also seen arriving
-through `redirect-in`. Only TCP is transparently proxied; UDP/QUIC and ICMP
-are NATed directly. The service applies 12 `SINGBOX_GW_*` rules.
+through `redirect-in`. The service applies 12 `SINGBOX_GW_*` rules.
+
+IPv4 UDP that is not DNS bypasses the iptables redirect and enters the
+`tun-in` inbound through `auto_route` instead, so it follows the same route
+rules as TCP (for example, LAN QUIC to a Google IP is seen as
+`inbound/tun[tun-in] inbound packet connection` followed by
+`outbound/vless ... outbound packet connection`, while Chinese QUIC uses
+`direct`). LAN UDP to private ranges stays direct via `route_exclude_address`,
+DNS is hijacked to the DNS module, and ICMP is NATed directly. IPv6 UDP is
+not proxied. Verified from the LAN host: UDP DNS to `8.8.8.8:53` and the
+phone address, and arbitrary UDP to a proxied IP:443, all work; the VLESS
+outbound has `packet_encoding: xudp`.
 
 Apply/remove manually with:
 
