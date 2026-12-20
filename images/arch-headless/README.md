@@ -235,8 +235,9 @@ direct. The real upstream node/subscription and any credentials live only in
 `/etc/sing-box/config.json` on the device; the tracked template is
 direct-only. The live config also has a `redirect` inbound on `0.0.0.0:9797`,
 a `direct` (DNS) inbound on `0.0.0.0:1053` (plus `dns-local` on dual-stack
-`::`:53), a `tun` inbound (`sb-tun`) on `172.19.0.1/30`, and a route
-rule `inbound: ["dns-in", "dns-local"] -> hijack-dns`.
+`::`:53), and a route rule `inbound: ["dns-in", "dns-local"] -> hijack-dns`.
+TUN mode is off: there is no `tun` inbound, no `sb-tun` interface, no
+`auto_route` policy rules or route table `2022`.
 `/etc/systemd/resolved.conf.d/10-no-stub.conf` turns off the
 systemd-resolved stub listener so `dns-local` can bind `::`:53 without a
 conflict; `/etc/resolv.conf` still resolves through `127.0.0.1` into
@@ -245,20 +246,12 @@ sing-box. The live DNS rules return an empty predefined `NOERROR` reply for
 AI/Google/GitHub/YouTube/Telegram/Netflix/Spotify, and
 `geosite/geolocation-!cn`); CN/direct names keep their real `AAAA` answers
 so IPv6 stays enabled for direct traffic while proxied destinations use
-IPv4. The TUN inbound runs with `auto_route: true`,
-`stack: mixed`, and excludes private IPv4 ranges via
-`route_exclude_address`; `dns_mode` is `disabled` because DNS is handled by
-the existing rules. Verified on the live device: `sing-box check` passes, the
-listeners and `sb-tun` are up, DNS on `1053` resolves (selective empty `AAAA`),
-and startup/shutdown is clean with no warnings.
-
-With `auto_route`, sing-box installs policy rules in the 9000 range and a
-route table (`2022`) whose entries bypass the private ranges. Local host
-traffic and LAN forwarded IPv4 traffic therefore enter the TUN unless
-excluded; the VLESS outbound carries UDP using `packet_encoding: xudp`. ICMP
-is not proxied (neither `strict_route` nor `auto_redirect` is enabled).
-`auto_redirect` is intentionally not used because it requires nftables, which
-this kernel lacks.
+IPv4. Verified on the live device: `sing-box check` passes, the listening
+sockets are up, `sb-tun` is absent, DNS on `1053` resolves (selective empty
+`AAAA`), and startup/shutdown is clean with no warnings. Non-DNS IPv4 UDP is
+NATed directly by the gateway and is not proxied. If TUN mode is re-enabled
+later, `auto_redirect` must stay off because it requires nftables, which this
+kernel lacks.
 
 ### Web UI / dashboard
 
@@ -310,25 +303,16 @@ advertise a custom IPv6 DNS server, point it at the phone's link-local
 address; otherwise set client DNS manually or disable only LAN IPv6
 DNS/RDNSS (not IPv6 itself). Flush client DNS caches after switching.
 
-IPv4 UDP that is not DNS or UDP/443 to `151.101.88.159` bypasses the iptables
-redirect and enters the `tun-in` inbound through `auto_route` instead, so it
-follows the same route rules as TCP (for example, UDP is seen as
-`inbound/tun[tun-in] inbound packet connection` followed by
-`outbound/vless ... outbound packet connection`; the VLESS outbound has
-`packet_encoding: xudp`). QUIC (UDP/443) to other hosts works through the TUN
-and VLESS: verified from the LAN host with IPv4 `curl --http3-only` to
-`cloudflare-quic.com` (200), `www.google.com` (204) and `video.twimg.com`
-(400), and NTP UDP/123 to `162.159.200.1` returns a reply.
+With TUN mode off, IPv4 UDP that is not DNS or UDP/443 to `151.101.88.159`
+bypasses the proxy redirects and is masqueraded directly out `wlan0`; it is
+not proxied. ICMP and IPv6 UDP also stay direct.
 
-LAN UDP/443 to `151.101.88.159` is rejected by redirecting it to an unused
-local port: the kernel returns ICMP port-unreachable immediately (verified
-with `curl --http3-only`, which fails in ~13 ms), forcing X image requests to
-fall back to TCP. This matters because the TUN UDP proxy cannot relay an
-upstream ICMP port-unreachable for hosts that do not serve QUIC, which
-otherwise blackholes the X app until timeout. `ipt_REJECT` is not available in
-this kernel. LAN UDP to private ranges stays direct via
-`route_exclude_address`, DNS is hijacked to the DNS module, and ICMP is NATed
-directly. IPv6 UDP is not proxied. Verified from the LAN host: UDP DNS to
+LAN UDP/443 to `151.101.88.159` is redirected to an unused local port so the
+kernel immediately returns ICMP port-unreachable, forcing X image requests to
+fall back to TCP. That Fastly host does not serve QUIC, so a direct or proxied
+UDP attempt would otherwise hang until timeout. The kernel has no
+`ipt_REJECT` target; redirecting to port `65534` is the substitute. DNS is
+hijacked to the DNS module, and verified from the LAN host: UDP DNS to
 `8.8.8.8:53` and the phone address work, and UDP/443 to `151.101.88.159`
 returns ICMP unreachable immediately.
 
