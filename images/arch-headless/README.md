@@ -271,6 +271,8 @@ because this kernel lacks nft `redir`/`dnat` and `xt_TPROXY`:
 
 - redirects LAN DNS (UDP/TCP 53) to sing-box's `1053` listener
 - redirects other LAN TCP to sing-box's `redirect` inbound on `9797`
+- redirects LAN UDP/443 (QUIC) to unused local UDP port `65534`, so the kernel
+  answers with ICMP port-unreachable and clients fall back to TCP immediately
 - masquerades LAN traffic out `wlan0`
 
 It discovers the IPv4 subnet of `wlan0` and `usb0` from each interface's
@@ -278,18 +280,25 @@ kernel route instead of hard-coding them. Verified from a LAN host: UDP DNS
 to the phone's WiFi address on port 53 returns answers, HTTP/HTTPS goes
 through `redirect-in` and the configured proxy outbound for proxied domains
 while Chinese domains use `direct`; another LAN client is also seen arriving
-through `redirect-in`. The service applies 12 `SINGBOX_GW_*` rules.
+through `redirect-in`. The service applies 14 `SINGBOX_GW_*` rules.
 
-IPv4 UDP that is not DNS bypasses the iptables redirect and enters the
-`tun-in` inbound through `auto_route` instead, so it follows the same route
-rules as TCP (for example, LAN QUIC to a Google IP is seen as
+IPv4 UDP that is not DNS or UDP/443 bypasses the iptables redirect and enters
+the `tun-in` inbound through `auto_route` instead, so it follows the same
+route rules as TCP (for example, UDP to a proxied IP is seen as
 `inbound/tun[tun-in] inbound packet connection` followed by
-`outbound/vless ... outbound packet connection`, while Chinese QUIC uses
-`direct`). LAN UDP to private ranges stays direct via `route_exclude_address`,
-DNS is hijacked to the DNS module, and ICMP is NATed directly. IPv6 UDP is
-not proxied. Verified from the LAN host: UDP DNS to `8.8.8.8:53` and the
-phone address, and arbitrary UDP to a proxied IP:443, all work; the VLESS
-outbound has `packet_encoding: xudp`.
+`outbound/vless ... outbound packet connection`; the VLESS outbound has
+`packet_encoding: xudp`). LAN UDP/443 is rejected by redirecting it to an
+unused local port: the kernel returns ICMP port-unreachable immediately
+(verified from the LAN host with `curl --http3-only`, which fails in ~10 ms
+for `151.101.88.159:443`), forcing clients to fall back to TCP. This matters
+because the TUN UDP proxy cannot relay an upstream ICMP port-unreachable for
+hosts that do not serve QUIC (for example `pbs.twimg.com` on Fastly), which
+otherwise blackholes X app image requests until they time out. `ipt_REJECT`
+is not available in this kernel. LAN UDP to private ranges stays direct via
+`route_exclude_address`, DNS is hijacked to the DNS module, and ICMP is NATed
+directly. IPv6 UDP is not proxied. Verified from the LAN host: UDP DNS to
+`8.8.8.8:53` and the phone address work, and UDP/443 to a proxied IP returns
+ICMP unreachable immediately.
 
 Apply/remove manually with:
 

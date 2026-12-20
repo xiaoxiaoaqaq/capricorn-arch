@@ -41,9 +41,11 @@ gateway notes live in
     files downloaded into `/var/lib/sing-box/dashboard`.
   - `sing-box-gateway.service` applies `iptables-legacy` rules (this kernel
     lacks the nft modules needed for nftables) that redirect LAN DNS and TCP
-    into sing-box and masquerade traffic out `wlan0`. Remaining UDP (QUIC,
-    games, etc.) is captured by the TUN inbound and proxied through the same
-    routing rules; ICMP stays direct.
+    into sing-box and masquerade traffic out `wlan0`. Remaining IPv4 UDP
+    (games, VoIP, etc.) is captured by the TUN inbound and proxied through the
+    same routing rules. LAN UDP/443 (QUIC) is redirected to an unused local
+    UDP port so the kernel returns ICMP port-unreachable and clients fall back
+    to TCP immediately; ICMP and IPv6 UDP stay direct.
   - The old `mihomo` service is disabled/removed; its script and empty config
     template remain only for manual rollback.
 - **No full-upgrade surprises.** Installs on the live device are targeted;
@@ -168,17 +170,24 @@ runtime.
 `sing-box-gateway.service` runs `/usr/local/sbin/sing-box-gateway.sh up` at
 boot using `iptables-legacy`: it enables forwarding, redirects LAN DNS
 (UDP/TCP 53) to port `1053`, redirects other TCP to the `redirect` inbound on
-`9797`, and masquerades out `wlan0`. It discovers the WiFi and USB subnets
-from the kernel routing table instead of hard-coding them.
+`9797`, redirects LAN UDP/443 (QUIC) to an unused local UDP port so clients
+get ICMP port-unreachable and fall back to TCP, and masquerades out `wlan0`.
+It discovers the WiFi and USB subnets from the kernel routing table instead
+of hard-coding them.
 
 The `tun` inbound (`sb-tun`, address `172.19.0.1/30`, `auto_route: true`,
-`stack: mixed`) captures the remaining IPv4 UDP traffic, including LAN
-forwarded UDP/QUIC, so it follows the same route rules as TCP; private ranges
-are excluded from the TUN routes so LAN traffic stays local. UDP over the
-VLESS outbound uses `packet_encoding: xudp`. ICMP is not proxied. The TUN
-inbound relies on `/dev/net/tun` and the `CAP_NET_ADMIN` capability already
-present in `sing-box.service`; `auto_redirect` would need nftables and is not
-enabled.
+`stack: mixed`) captures the remaining IPv4 UDP traffic (other than DNS and
+UDP/443), so it follows the same route rules as TCP; private ranges are
+excluded from the TUN routes so LAN traffic stays local. UDP over the VLESS
+outbound uses `packet_encoding: xudp`. ICMP is not proxied. The TUN inbound
+relies on `/dev/net/tun` and the `CAP_NET_ADMIN` capability already present
+in `sing-box.service`; `auto_redirect` would need nftables and is not enabled.
+
+UDP/443 is rejected on purpose: the transparent UDP proxy cannot relay an
+upstream ICMP port-unreachable for hosts that do not serve QUIC, so clients
+such as the X app would otherwise blackhole image requests until timeout.
+The kernel has no `ipt_REJECT` target; redirecting UDP/443 to an unused local
+port (`65534`) makes the kernel send ICMP port-unreachable itself.
 
 The tracking template `/etc/sing-box/config.json` is direct-only with a
 placeholder API secret; do not copy it over a live device config. The detailed

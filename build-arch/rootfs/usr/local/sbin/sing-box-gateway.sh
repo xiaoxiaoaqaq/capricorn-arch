@@ -44,6 +44,15 @@ up() {
 		"$IPT" -t nat -A "$CHAIN_PRE" -i "$iface" -s "$net" \
 			-m addrtype ! --dst-type LOCAL -p tcp \
 			-j REDIRECT --to-ports 9797
+		# Reject QUIC (UDP/443) from the LAN so clients fall back to TCP
+		# immediately. The TUN UDP proxy cannot relay an upstream ICMP
+		# port-unreachable for hosts that do not serve QUIC, which otherwise
+		# blackholes the app's image/media requests until they time out.
+		# ipt_REJECT is unavailable, so redirect to an unused local UDP port
+		# and let the kernel answer with ICMP port-unreachable.
+		"$IPT" -t nat -A "$CHAIN_PRE" -i "$iface" -s "$net" \
+			-m addrtype ! --dst-type LOCAL -p udp --dport 443 \
+			-j REDIRECT --to-ports 65534
 		"$IPT" -t nat -A "$CHAIN_POST" -o wlan0 -s "$net" -j MASQUERADE
 	done
 }
