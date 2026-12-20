@@ -34,11 +34,11 @@ gateway notes live in
     direct-only template; real upstreams, subscriptions and credentials stay
     on the device.
   - The mixed proxy listens on `127.0.0.1:7080`, a `redirect` inbound on
-    `0.0.0.0:9797`, a DNS inbound on `0.0.0.0:1053` (and `127.0.0.1:53`), a
-    `tun` inbound (`sb-tun`, `auto_route`) for UDP, and the API/dashboard on
-    `0.0.0.0:9090` (protected by an on-device secret). The DNS rule answers
-    `AAAA` queries empty (`NOERROR`/no data) so clients stay on the proxied
-    IPv4 path.
+    `0.0.0.0:9797`, a DNS inbound on `0.0.0.0:1053` (plus dual-stack
+    `::`:53), a `tun` inbound (`sb-tun`, `auto_route`) for IPv4 UDP, and the
+    API/dashboard on `0.0.0.0:9090` (protected by an on-device secret). The
+    live DNS rules return empty `AAAA` answers only for proxied/foreign names,
+    so CN/direct sites keep IPv6 while proxied destinations stay on IPv4.
   - The SagerNet dashboard is served at `http://<device>:9090/dashboard/` from
     files downloaded into `/var/lib/sing-box/dashboard`.
   - `sing-box-gateway.service` applies `iptables-legacy` rules (this kernel
@@ -49,10 +49,12 @@ gateway notes live in
     resolve to Fastly `151.101.88.159`, which does not answer QUIC; LAN
     UDP/443 to that IP is redirected to an unused local UDP port so the kernel
     returns ICMP port-unreachable and the app falls back to TCP immediately.
-    ICMP and IPv6 UDP stay direct. LAN clients must use the phone as their
-    IPv4 DNS/gateway and disable IPv6 (or disable LAN IPv6/RDNSS on the
-    router); otherwise IPv6 DNS from the router bypasses the phone and returns
-    poisoned Google/X answers, and direct IPv6 traffic fails.
+    ICMP and IPv6 UDP stay direct. LAN clients can keep IPv6 enabled, but must
+    use the phone for DNS (its IPv4 or fixed IPv6 address, not the router's
+    IPv6 RDNSS); otherwise IPv6 DNS to the router returns poisoned Google/X
+    answers and bypasses the phone, and direct IPv6 traffic is not proxied.
+    Keep router IPv6 working for CN/direct sites while proxied names resolve
+    to IPv4 and use the phone's proxy.
   - The old `mihomo` service is disabled/removed; its script and empty config
     template remain only for manual rollback.
 - **No full-upgrade surprises.** Installs on the live device are targeted;
@@ -152,8 +154,12 @@ image instead.
 - **USB:** the pmOS initramfs and `systemd-networkd` provide the NCM gadget on
   `172.16.42.1/24`.
 - **WiFi:** NetworkManager uses iwd as its backend. Profiles are stored only
-  on the device; the repository contains no SSIDs or PSKs. Static IPv4/IPv6
-  settings are part of the live NetworkManager profile.
+  on the device; the repository contains no SSIDs or PSKs. The live profile
+  pins a static private IPv4 address, a WiFi IPv6 `ipv6.token` suffix `::52`
+  (global address `<ISP-prefix>::52`, plus a MAC-derived fixed link-local),
+  and SLAAC from the router's RA. The `/64` prefix is delegated by the
+  ISP/router and can change, so only the suffix is fixed; fixing the prefix
+  needs router/ISP settings.
 - **Hardware state on this unit:** 2.4 GHz receive is dead; 5 GHz receive is
   weak but usable; certain firmware/regdomain details are kernel-specific.
   See the hardware notes in
@@ -169,11 +175,15 @@ sing-box -D /var/lib/sing-box -c /etc/sing-box/config.json run
 
 as `sing-box:sing-box`. The live config exposes the mixed proxy on
 `127.0.0.1:7080`, a `redirect` inbound on `0.0.0.0:9797`, `direct` DNS
-inbounds on `0.0.0.0:1053` (`dns-in`) and `127.0.0.1:53` (`dns-local`), and a
-`services` API on `0.0.0.0:9090` with a generated secret and dashboard
-enabled. The top DNS rule returns an empty `NOERROR` answer for `AAAA`
-queries, forcing IPv4. Remote rule-set files under `/etc/sing-box/rules` are
-owned by `sing-box` so they can be updated at runtime.
+inbounds on `0.0.0.0:1053` (`dns-in`) and dual-stack `::`:53 (`dns-local`),
+and a `services` API on `0.0.0.0:9090` with a generated secret and dashboard
+enabled. `/etc/systemd/resolved.conf.d/10-no-stub.conf` disables the
+systemd-resolved stub listener so sing-box can bind port 53 on both families;
+`/etc/resolv.conf` still points at `127.0.0.1`, so local lookups use
+sing-box. The live DNS rules answer `AAAA` empty only for proxied/foreign
+names while preserving CN/direct `AAAA`; IPv6 remains enabled on the phone
+and LAN. Remote rule-set files under `/etc/sing-box/rules` are owned by
+`sing-box` so they can be updated at runtime.
 
 `sing-box-gateway.service` runs `/usr/local/sbin/sing-box-gateway.sh up` at
 boot using `iptables-legacy`: it enables forwarding, redirects LAN DNS

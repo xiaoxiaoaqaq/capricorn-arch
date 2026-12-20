@@ -174,6 +174,14 @@ There is no automated test suite. Verification is manual and on-device.
 - LAN clients reach the device through the router; USB and WiFi are separate
   paths. The WiFi subnet is configured only on the device; the gateway scripts
   discover the interface IPv4 subnet from the kernel routing table.
+- The live WiFi profile uses `ipv6.method auto` with
+  `ipv6.addr-gen-mode eui64` and `ipv6.token ::52`, so its global address
+  keeps suffix `::52` (`<ISP-prefix>::52/64`) while the `/64` prefix comes
+  from the router/ISP RA and can change. Its link-local address is
+  MAC-derived and fixed. Pinning the global prefix itself would require
+  router/ISP configuration. LAN clients can keep IPv6 enabled, but their DNS
+  must reach the phone rather than the router's IPv6 RDNSS, otherwise the
+  router's poisoned Google/X answers bypass the proxy.
 
 ## sing-box service and legacy mihomo gateway
 
@@ -191,15 +199,22 @@ There is no automated test suite. Verification is manual and on-device.
   `/etc/sing-box/rules` must be owned by `sing-box` so remote rule sets can
   update. The mixed proxy listens on `127.0.0.1:7080`; the live config also
   has a `redirect` inbound on `0.0.0.0:9797`, `direct` DNS inbounds on
-  `0.0.0.0:1053` (`dns-in`) and `127.0.0.1:53` (`dns-local`), a `tun` inbound
-  (`sb-tun`, `172.19.0.1/30`, `auto_route`, `stack: mixed`,
+  `0.0.0.0:1053` (`dns-in`) and `::`/53 (`dns-local`, dual-stack), a `tun`
+  inbound (`sb-tun`, `172.19.0.1/30`, `auto_route`, `stack: mixed`,
   `dns_mode: disabled`, private IPv4 ranges in `route_exclude_address`),
   route rule `inbound: ["dns-in", "dns-local"] -> hijack-dns`, and a
   `services` entry `type: api` listening on `0.0.0.0:9090` with an on-device
-  secret and `dashboard.enabled: true`. The top DNS rule answers every `AAAA`
-  query with an empty predefined `NOERROR` reply so the phone and LAN clients
-  use IPv4 only (its IPv6 path and the kernel's IPv6 NAT are unusable for the
-  proxy). The SagerNet/sing-box-dashboard files are served at
+  secret and `dashboard.enabled: true`. `dns-local` can bind dual-stack port
+  53 only because `/etc/systemd/resolved.conf.d/10-no-stub.conf` disables
+  systemd-resolved's stub listener; `/etc/resolv.conf` still points at
+  `127.0.0.1`, so local lookups go through sing-box. The live DNS rules answer
+  `AAAA` with an empty predefined `NOERROR` reply only for proxied/foreign
+  names (`clash_mode Proxy`, rule-set `proxy`, AI/Google/GitHub/YouTube/
+  Telegram/Netflix/Spotify, and `geosite/geolocation-!cn`); CN/direct names
+  keep real `AAAA` answers so IPv6 remains usable for direct traffic.
+  Proxied destinations use IPv4 because this kernel has no IPv6 NAT and the
+  phone is not the LAN clients' IPv6 gateway. The SagerNet/sing-box-dashboard
+  files are served at
   `http://<device>:9090/dashboard/` and stored in `/var/lib/sing-box/dashboard`;
   the live config downloads them with the `rule-download` HTTP client (detour
   `Proxy`).
@@ -216,13 +231,16 @@ There is no automated test suite. Verification is manual and on-device.
   subnets. Remaining IPv4 UDP (other than DNS and UDP/443 to that IP) is
   captured by the `tun` inbound via `auto_route` and follows the same route
   rules as TCP; this includes QUIC to other hosts. VLESS uses
-  `packet_encoding: xudp`. ICMP and IPv6 UDP are not proxied. Clients that
-  keep IPv6 enabled bypass the phone entirely for IPv6 DNS and traffic (the
-  phone is only their IPv4 gateway; the router still hands out IPv6 RA/DNS and
-  poisons Google/X over IPv6 DNS), and client-side stale DNS can also cache
-  those answers. Have clients disable IPv6 (or turn off LAN IPv6/RDNSS on the
-  router) and use the phone for IPv4 DNS/gateway; the empty-AAAA rule in
-  sing-box then keeps them on the proxied IPv4 path. `auto_redirect`
+  `packet_encoding: xudp`. ICMP and IPv6 UDP are not proxied. The phone is
+  only the clients' IPv4 gateway: router-advertised IPv6 DNS (RDNSS) still
+  reaches the router and returns poisoned Google/X answers, and direct IPv6
+  traffic bypasses the proxy. Clients can keep IPv6 enabled for CN/direct
+  traffic, but must use the phone for DNS (its IPv4 address, or its fixed
+  link-local/global IPv6 address) instead of the router's RDNSS; flush stale
+  client DNS caches afterwards. The selective `AAAA` rules in sing-box keep
+  proxied names on the IPv4 proxy path while preserving CN/direct IPv6. If
+  the router cannot advertise the phone as IPv6 DNS, set client DNS manually
+  or disable only LAN IPv6 DNS/RDNSS rather than all IPv6. `auto_redirect`
   must stay off because it requires nftables (`CONFIG_TUN=y` and the unit's
   existing `CAP_NET_ADMIN` are enough for the TUN inbound). The kernel has no
   `ipt_REJECT` target; the `REDIRECT` to `65534` is the substitute for

@@ -12,15 +12,7 @@
         "server_port": 53
       }
     ],
-    "rules": [
-      {
-        "query_type": [
-          "AAAA"
-        ],
-        "action": "predefined",
-        "answer": []
-      }
-    ],
+    "rules": [],
     "final": "dns-direct",
     "strategy": "prefer_ipv4"
   },
@@ -65,7 +57,7 @@
     {
       "type": "direct",
       "tag": "dns-local",
-      "listen": "127.0.0.1",
+      "listen": "::",
       "listen_port": 53
     },
     {

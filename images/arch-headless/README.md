@@ -48,8 +48,8 @@ bsdtar -xpf ArchLinuxARM-aarch64-latest.tar.gz -C rootfs
 ./configure-rootfs.sh rootfs '<password>'
 
 # Install the required packages and overlay the tracked rootfs files
-# (NetworkManager/iwd, sing-box, gateway, screen-off, logind, usb0),
-# then build the root filesystem image:
+# (NetworkManager/iwd, sing-box, gateway, screen-off, logind, usb0,
+# resolved no-stub drop-in), then build the root filesystem image:
 rm -f rootfs.img
 truncate -s 8G rootfs.img
 mkfs.ext4 -F -L pmOS_root -U 8eff3199-53fb-4625-93b4-4db4a54b893f \
@@ -71,6 +71,10 @@ the pacman mirror and never embeds credentials in git.
 
 Files under `build-arch/rootfs/` that are tracked can be added with
 `git add -f <path>` (the directory is ignored, tracked files stay tracked).
+The tracked `/etc/systemd/resolved.conf.d/10-no-stub.conf` disables the
+systemd-resolved DNS stub so sing-box can bind port 53 on both IPv4 and IPv6
+(`dns-local` listens on `::`); `/etc/resolv.conf` still points at
+`127.0.0.1`, which is served by sing-box.
 
 ## Flash
 
@@ -230,15 +234,22 @@ returns 204, `github.com` returns 200, and `www.baidu.com` returns 200 via
 direct. The real upstream node/subscription and any credentials live only in
 `/etc/sing-box/config.json` on the device; the tracked template is
 direct-only. The live config also has a `redirect` inbound on `0.0.0.0:9797`,
-a `direct` (DNS) inbound on `0.0.0.0:1053` (plus `dns-local` on
-`127.0.0.1:53`), a `tun` inbound (`sb-tun`) on `172.19.0.1/30`, and a route
-rule `inbound: ["dns-in", "dns-local"] -> hijack-dns`. The top DNS rule
-answers `AAAA` queries with an empty predefined `NOERROR` reply, forcing the
-phone and LAN clients onto IPv4. The TUN inbound runs with `auto_route: true`,
+a `direct` (DNS) inbound on `0.0.0.0:1053` (plus `dns-local` on dual-stack
+`::`:53), a `tun` inbound (`sb-tun`) on `172.19.0.1/30`, and a route
+rule `inbound: ["dns-in", "dns-local"] -> hijack-dns`.
+`/etc/systemd/resolved.conf.d/10-no-stub.conf` turns off the
+systemd-resolved stub listener so `dns-local` can bind `::`:53 without a
+conflict; `/etc/resolv.conf` still resolves through `127.0.0.1` into
+sing-box. The live DNS rules return an empty predefined `NOERROR` reply for
+`AAAA` only on proxied/foreign paths (`clash_mode Proxy`, rule-set `proxy`,
+AI/Google/GitHub/YouTube/Telegram/Netflix/Spotify, and
+`geosite/geolocation-!cn`); CN/direct names keep their real `AAAA` answers
+so IPv6 stays enabled for direct traffic while proxied destinations use
+IPv4. The TUN inbound runs with `auto_route: true`,
 `stack: mixed`, and excludes private IPv4 ranges via
 `route_exclude_address`; `dns_mode` is `disabled` because DNS is handled by
 the existing rules. Verified on the live device: `sing-box check` passes, the
-listeners and `sb-tun` are up, DNS on `1053` resolves (with empty `AAAA`),
+listeners and `sb-tun` are up, DNS on `1053` resolves (selective empty `AAAA`),
 and startup/shutdown is clean with no warnings.
 
 With `auto_route`, sing-box installs policy rules in the 9000 range and a
@@ -287,12 +298,17 @@ through `redirect-in` and the configured proxy outbound for proxied domains
 while Chinese domains use `direct`; another LAN client is also seen arriving
 through `redirect-in`. The service applies 14 `SINGBOX_GW_*` rules.
 
-Clients must have IPv6 disabled (or LAN IPv6/RDNSS disabled on the router)
-and use the phone as their IPv4 gateway/DNS. The phone is only the clients'
-IPv4 gateway: their IPv6 DNS queries and IPv6 connections still go directly to
-the router, bypassing the phone, and the router's IPv6 DNS poisons Google/X
-answers. Once IPv6 is out of the way, sing-box's empty-`AAAA` DNS rule keeps
-them on the proxied IPv4 path. Flush client DNS caches after switching.
+Clients must use the phone for DNS—either its static IPv4 address or its
+fixed IPv6 address (the MAC-derived link-local address, or `<ISP-prefix>::52`)
+—and keep using it as their IPv4 gateway. The phone is only the clients'
+IPv4 gateway: IPv6 DNS queries sent to the router's RDNSS and direct IPv6
+connections still go to the router, bypassing the phone, and the router's
+IPv6 DNS poisons Google/X answers. Clients may keep IPv6 enabled for
+CN/direct traffic; the live sing-box rules return empty `AAAA` only for
+proxied/foreign names, so those use the proxied IPv4 path. If the router can
+advertise a custom IPv6 DNS server, point it at the phone's link-local
+address; otherwise set client DNS manually or disable only LAN IPv6
+DNS/RDNSS (not IPv6 itself). Flush client DNS caches after switching.
 
 IPv4 UDP that is not DNS or UDP/443 to `151.101.88.159` bypasses the iptables
 redirect and enters the `tun-in` inbound through `auto_route` instead, so it
@@ -340,8 +356,11 @@ interface entirely on this device). The interface name may be `wlan0` or
 
 The live connection is a 5 GHz AP; profile name and static IPv4 address are
 local to the device with `autoconnect yes`. IPv6 uses SLAAC with
-`ipv6.addr-gen-mode=eui64` and a fixed `ipv6.token` suffix, so the global
-address keeps that suffix when the provider prefix changes. All other WiFi
+`ipv6.addr-gen-mode=eui64` and a fixed `ipv6.token` suffix `::52`, so the
+global address is `<ISP-prefix>::52` while the `/64` prefix from the
+router/ISP RA can change. The MAC-derived link-local address is also fixed.
+Pinning the global prefix requires router/ISP configuration, not the phone.
+All other WiFi
 profiles have `autoconnect no` so they cannot steal the radio. SSIDs and PSKs
 are kept out of the image on purpose: the live
 `/etc/NetworkManager/system-connections` is not copied into
