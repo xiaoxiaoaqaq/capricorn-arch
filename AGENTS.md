@@ -58,6 +58,12 @@ build-arch/
 images/arch-headless/
   README.md                   detailed build/flash/network notes
   flash-userdata.sh           checksum + fastboot helper
+build-nixos/
+  README.md                   experimental NixOS userdata build notes
+  default.nix                 overlay for prebuilt kernel/module aggregation
+  configuration.nix           headless NixOS userland (USB SSH, NM/iwd)
+  kernel.nix                  prebuilt 6.19.5-msm8996-capricorn kernel wrapper
+  aggregate-modules.nix       depmod-only module aggregation
 ```
 
 ### Tracked-vs-ignored gotcha

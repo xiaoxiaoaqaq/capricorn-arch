@@ -81,11 +81,18 @@ build-arch/
 images/arch-headless/
   README.md                      detailed build, boot, network and quirks notes
   flash-userdata.sh              checksum + fastboot helper
+build-nixos/
+  README.md                      experimental NixOS bring-up notes and steps
+  default.nix                    nixpkgs overlay + custom kernelPackages wrapper
+  configuration.nix              headless NixOS userland for capricorn
+  kernel.nix                     prebuilt 6.19.5 kernel/module derivation
+  aggregate-modules.nix          depmod-only module aggregation for Arch modules
 ```
 
-Disk images, the extracted ALARM rootfs, downloaded tarballs and compiled
-upstream sources (`build-mihomo/`, `build-yay/`, `pmaports-capricorn/`) are
-ignored because the working tree is many GiB; see `.gitignore`.
+Disk images, the extracted ALARM rootfs, downloaded tarballs, staged kernel
+artifacts, local NixOS credential modules and compiled upstream sources
+(`build-mihomo/`, `build-yay/`, `pmaports-capricorn/`) are ignored because
+the working tree is many GiB; see `.gitignore`.
 
 ## Quick start
 
