@@ -23,6 +23,9 @@
     options = [ "nodev" "nosuid" "noexec" ];
   };
 
+  # The phone has only 2.7 GiB RAM; use a disk swapfile for Plasma and builds.
+  swapDevices = [ { device = "/swapfile"; size = 4096; } ];
+
   # linux-firmware already contains the ath10k WCN3990 and Adreno a630 blobs.
   # Compression is disabled so the phone does not have to zstd-recompress the
   # whole firmware collection; the 6.19.5 kernel loads uncompressed files.
@@ -62,6 +65,62 @@
     };
   };
 
+  # The postmarketOS initramfs checks /etc/os-release and /etc/fstab before
+  # NixOS activation. NixOS normally makes these absolute symlinks through
+  # /etc/static, which do not resolve from the initramfs root; keep relative
+  # symlinks to the final store files so both environments can resolve them.
+  system.activationScripts.pmosCompat = {
+    deps = [ "etc" ];
+    text = ''
+      for f in os-release fstab; do
+        path="/etc/$f"
+        if [ -L "$path" ]; then
+          target="$(readlink -f "$path")"
+          case "$target" in
+            /nix/store/*)
+              rm -f "$path"
+              ln -s "../''${target#/}" "$path"
+              ;;
+          esac
+        fi
+      done
+    '';
+  };
+
+  # KDE Plasma Mobile graphical session.
+  boot.kernelModules = [ "msm" "panel-jdi-fhd-r63452" ];
+  hardware.graphics.enable = true;
+  services.xserver.enable = true;
+  services.desktopManager.plasma6.enable = true;
+  services.orca.enable = false;
+  # graphical-desktop.nix pulls in speech-dispatcher (and its uncached
+  # espeak-ng/mbrola-voices voice data); nothing here needs TTS.
+  services.speechd.enable = false;
+  services.displayManager.sddm.enable = true;
+  services.displayManager.sessionPackages = lib.mkForce [
+    pkgs.kdePackages.plasma-workspace.sessions
+    pkgs.kdePackages.plasma-mobile
+  ];
+  services.displayManager.defaultSession = "plasma-mobile";
+  services.displayManager.autoLogin = {
+    enable = true;
+    user = "mobile";
+  };
+  powerManagement.enable = true;
+  services.pipewire = {
+    enable = true;
+    alsa.enable = true;
+    pulse.enable = true;
+  };
+  users.users.mobile = {
+    isNormalUser = true;
+    extraGroups = [ "wheel" "networkmanager" "video" "audio" "render" "input" ];
+  };
+  users.users.xxw = {
+    isNormalUser = true;
+    extraGroups = [ "wheel" ];
+  };
+
   nix.settings = {
     experimental-features = [ "nix-command" "flakes" ];
     # Kernel 6.19.5 on capricorn has no Landlock; disable the sandbox so
@@ -71,7 +130,7 @@
       "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store"
       "https://cache.nixos.org/"
     ];
-    max-jobs = 2;
+    max-jobs = 1;
     cores = 4;
   };
 
@@ -88,5 +147,15 @@
     kmod
     usbutils
     pciutils
+    # Plasma Mobile shell and core mobile applications.
+    kdePackages.plasma-mobile
+    kdePackages.plasma-phonebook
+    kdePackages.plasma-dialer
+    kdePackages.plasma-settings
+    kdePackages.plasma-pass
+    kdePackages.qmlkonsole
+    kdePackages.spacebar
+    kdePackages.kclock
+    kdePackages.kweather
   ];
 }

@@ -25,11 +25,63 @@ yet migrated.
   `172.16.42.1/24`, NetworkManager with the iwd backend (WiFi profiles remain
   device-only), and includes `linux-firmware` uncompressed. Firmware
   recompression is disabled (`firmwareCompression = "none"`) and the rejected
-  `regulatory.db` is omitted.
+  `regulatory.db` is omitted. It also enables the KDE Plasma Mobile session
+  (Plasma 6 + SDDM on Wayland, autologin as `mobile`), loads the `msm` and
+  panel modules, enables PipeWire, and adds a 4 GiB `/swapfile` because the
+  phone only has 2.7 GiB RAM. `services.speechd.enable = false` avoids pulling
+  the uncached `espeak-ng` / `mbrola-voices` voice data through
+  `graphical-desktop.nix`.
+- A `pmosCompat` activation script keeps `/etc/os-release` and `/etc/fstab` as
+  relative symlinks into `/nix/store`; the pmOS initramfs reads them before
+  NixOS activation and cannot resolve absolute `/etc/static` links.
+- `capricorn-kernel.nix` is the self-contained module used by the on-device
+  `/etc/nixos/` configuration. It wraps `kernel.nix` / `aggregate-modules.nix`
+  and carries the same `plasma-mobile` overlay as `default.nix` (skip QML
+  cachegen, Waydroid, debug info and qmllint; compile with `-O1 -g0`).
 - Credentials and WiFi profiles are not committed. A local, untracked NixOS
   module passed through `extraModules` can set the root password hash or SSH
   authorized keys for a test image. After first boot, join WiFi with `nmcli`
-  over the USB network.
+  over the USB network (the live profile is device-only).
+
+## On-device `/etc/nixos` configuration
+
+The phone runs its configuration from `/etc/nixos/configuration.nix`:
+
+```
+/etc/nixos/configuration.nix    # imports ./capricorn-kernel.nix + optional /root/nixos-local.nix
+/etc/nixos/capricorn-kernel.nix # overlay + boot.kernelPackages
+/etc/nixos/kernel.nix
+/etc/nixos/aggregate-modules.nix
+```
+
+`configuration.nix` prepends the environment-specific imports:
+
+```nix
+{ pkgs, lib, ... }:
+{
+  imports = [
+    ./capricorn-kernel.nix
+  ] ++ lib.optional (builtins.pathExists /root/nixos-local.nix) /root/nixos-local.nix;
+  ...
+}
+```
+
+The rest matches `build-nixos/configuration.nix`; the tracked copy leaves the
+imports out so `default.nix` can pass `kernelDir` and `extraModules` on the
+host. On the phone, rebuild and activate with:
+
+```sh
+cd /root
+NIX_PATH="nixpkgs=/root/nixos-src/nixpkgs:nixos-config=/etc/nixos/configuration.nix" \
+  nixos-rebuild build
+nix-env -p /nix/var/nix/profiles/system --set /root/result
+/nix/var/nix/profiles/system/bin/switch-to-configuration switch
+```
+
+Do not run `nixos-rebuild switch` directly over the only SSH link; build first
+and run the switch in the background so a restart of `sshd` cannot cut the
+switch short. Local credentials live only in `/root/nixos-local.nix`
+(mode `0600`, untracked) and are imported when present.
 
 ## Building on the phone
 
@@ -145,13 +197,19 @@ Verified on hardware:
   as root works with the build-time injected credential.
 - The child GPT has `pmOS_boot` at LBA 2048 (480 MiB) and `pmOS_root` at LBA
   124928 (8 GiB), with valid primary and backup GPT headers.
+- The system runs from `/etc/nixos/configuration.nix` (including
+  `capricorn-kernel.nix`) and boots into SDDM on Wayland with autologin into
+  Plasma Mobile 6.8.4 as user `mobile`; `kwin_wayland`, `plasmashell`,
+  `ksmserver` and the Plasma Mobile services stay running. The phone has a
+  device-only WiFi profile, so SSH also works over WiFi.
 
 Not yet ported from Arch:
 
 - The existing Arch mihomo/sing-box services, static WiFi profile, IPv6 DNS
   policy and panel-off units are not yet in the NixOS configuration.
-- WiFi has no profile and NTP/time sync has not been configured yet; connect
-  over USB first, then add WiFi with `nmcli`.
+- NTP/time sync has not been configured yet. The build is done natively on
+  the phone with `max-jobs = 1` and a 4 GiB swapfile; plasma-mobile 6.8.4 is
+  not in the aarch64 binary cache and takes about an hour to compile there.
 
 Keep images, kernel binaries, local credential modules and generated
 checksums out of git.
