@@ -80,17 +80,35 @@ rm -rf "$ROOT" && mkdir -p "$ROOT"
 nix copy --no-check-sigs --to "$ROOT" /root/nixos-result
 
 SYS=$(basename "$(readlink -f /root/nixos-result)")
-mkdir -p "$ROOT"/{sbin,etc,root,tmp,var/tmp,proc,sys,dev,run,mnt,nix/var/nix/profiles}
+mkdir -p "$ROOT"/{boot,sbin,etc,root,tmp,var/tmp,proc,sys,dev,run,mnt,nix/var/nix/profiles}
 chmod 1777 "$ROOT/tmp" "$ROOT/var/tmp"
 chmod 700 "$ROOT/root"
 nix-env --store "$ROOT" -p "$ROOT/nix/var/nix/profiles/system" \
   --set "/nix/store/$SYS"
 ln -sfn /nix/var/nix/profiles/system/init "$ROOT/sbin/init"
 touch "$ROOT/etc/NIXOS"
+
+# The pmOS initramfs refuses to switch_root without /etc/os-release, and
+# NixOS activation has not populated /etc yet at that point.
+cat > "$ROOT/etc/os-release" <<'EOF'
+NAME=NixOS
+ID=nixos
+PRETTY_NAME="NixOS 26.11 (Xantusia)"
+EOF
+
+# Present before activation so the initramfs does not try to discover and
+# mount /boot itself; systemd will mount it from this fstab after activation.
+cat > "$ROOT/etc/fstab" <<'EOF'
+UUID=8eff3199-53fb-4625-93b4-4db4a54b893f / ext4 defaults 0 0
+UUID=a427c803-5e72-40b8-8915-f956d0c0220a /boot ext2 nodev,nosuid,noexec 0 0
+EOF
 ```
 
 Transfer the rootfs to the host (for example as a `zstd`-compressed tar),
-then create an 8 GiB ext4 image and assemble the sparse userdata image:
+then create an 8 GiB ext4 image and assemble the sparse userdata image. Make
+sure the boot-partition image actually contains the ext2 filesystem at offset
+0 (check `blkid` reports UUID `a427c803-5e72-40b8-8915-f956d0c0220a`); a
+`bootpart.bin` with leading zero bytes will not be found by the initramfs:
 
 ```sh
 truncate -s 8G nixos-rootfs.img
@@ -98,8 +116,10 @@ fakeroot mke2fs -F -t ext4 -L pmOS_root \
   -U 8eff3199-53fb-4625-93b4-4db4a54b893f \
   -d nixos-root nixos-rootfs.img
 
+blkid build-arch/bootpart-clean.img   # expect UUID=a427c803-...
+
 python3 build-arch/assemble-userdata.py \
-  --bootpart build-arch/bootpart.bin \
+  --bootpart build-arch/bootpart-clean.img \
   --rootfs  nixos-rootfs.img \
   --raw     nixos-userdata.raw \
   --sparse  nixos-userdata.img
@@ -111,24 +131,27 @@ existing first-boot partition-grow/resize2fs path.
 
 ## Verification status and limitations
 
-Verified without flashing:
+Verified on hardware:
 
-- NixOS evaluation and toplevel build on the phone completed.
-- The generated ext4 image has UUID `8eff3199-53fb-4625-93b4-4db4a54b893f`,
-  label `pmOS_root`, root-owned store paths and the expected
-  `/sbin/init`/profile symlinks.
+- The userdata image was flashed via fastboot and booted into NixOS 26.11
+  (`26.11.3145.278fc0985ac9`) on the existing `6.19.5-msm8996-capricorn`
+  kernel and pmOS initramfs.
+- `/dev/loop0p2` is mounted at `/` (ext4) and `/dev/loop0p1` at `/boot`
+  (ext2); `/sbin/init` resolves to the NixOS system profile and activation
+  populated `/etc`.
+- `sshd`, `systemd-networkd`, `NetworkManager` and `iwd` are active and
+  enabled, with zero failed systemd units.
+- USB NCM networking comes up as `usb0` with `172.16.42.1/24`; password SSH
+  as root works with the build-time injected credential.
 - The child GPT has `pmOS_boot` at LBA 2048 (480 MiB) and `pmOS_root` at LBA
   124928 (8 GiB), with valid primary and backup GPT headers.
-- A locally injected root password hash is present in the generated
-  `users-groups.json`; it is not stored in this repository.
 
-Not yet verified on hardware:
+Not yet ported from Arch:
 
-- The phone still runs Arch; flashing `userdata` has not been tested.
 - The existing Arch mihomo/sing-box services, static WiFi profile, IPv6 DNS
-  policy and panel-off units are not yet ported to NixOS.
-- A first boot must be observed over USB or console before the image can be
-  considered a replacement for the Arch userdata image.
+  policy and panel-off units are not yet in the NixOS configuration.
+- WiFi has no profile and NTP/time sync has not been configured yet; connect
+  over USB first, then add WiFi with `nmcli`.
 
 Keep images, kernel binaries, local credential modules and generated
 checksums out of git.
