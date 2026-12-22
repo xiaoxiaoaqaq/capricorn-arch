@@ -59,8 +59,7 @@ yet migrated.
   NetworkManager leaves `/etc/resolv.conf` unmanaged, and
   `/etc/resolv.conf` points at `127.0.0.1`. Because the config's fake-ip DNS
   shadows foreign names and makes `cache.nixos.org` unreachable directly,
-  `nix.settings.substituters` is forced to the TUNA mirror (plus the
-  DeepSeek Harness cachix when the device-local dsh module is enabled), and
+  `nix.settings.substituters` is forced to the TUNA mirror, and
   `nix-daemon` uses the local mihomo mixed proxy for downloads.
 - A `pmosCompat` activation script keeps `/etc/os-release` and `/etc/fstab` as
   relative symlinks into `/nix/store`; the pmOS initramfs reads them before
@@ -114,7 +113,12 @@ A device-local `/etc/nixos/dsh.nix` can also enable the DeepSeek Harness
 composition calls the web preset with an unexpected `profiles` argument;
 passing `specialArgs.dshWebPackage = deepseek-harness.legacyPackages.aarch64-linux.presets.web`
 and setting `services.dsh.package = dshWebPackage` avoids the broken
-composition and uses the prebuilt package from the input's cachix.
+composition and uses the prebuilt preset package from the deepseek-harness
+input's package set. The device-local config also sets `listenAddress =
+"192.168.10.52"` (dsh rejects wildcard `0.0.0.0`), `openFirewall = true`,
+`trustedHosts` for the LAN/IPv4/USB names, and
+`--public-url http://192.168.10.52:3080/` so other LAN devices can reach the
+web UI with the token URL logged by `journalctl -u dsh-web`.
 
 The rest matches `build-nixos/configuration.nix`; the tracked copy leaves the
 imports out so `default.nix` can pass `kernelDir` and `extraModules` on the
@@ -268,9 +272,10 @@ Verified on hardware:
   fake-ip address) and the mixed proxy on `:7890` returns HTTP 200 for
   `http://www.baidu.com`. Proxy dial timeouts for foreign nodes depend on the
   upstream subscription in the device-local config.
-- `dsh-web.service` is active on `127.0.0.1:3080` using the device-local
-  `dsh.nix`/flake workaround above, together with `mihomo` and the other
-  services; there are no failed units.
+- `dsh-web.service` is active on `192.168.10.52:3080` (reachable at
+  `http://192.168.10.52:3080/` with the token URL from `journalctl -u
+  dsh-web`) using the device-local `dsh.nix`/flake workaround above, together
+  with `mihomo` and the other services; there are no failed units.
 
 Not yet ported from Arch:
 
