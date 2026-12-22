@@ -121,6 +121,15 @@
     extraGroups = [ "wheel" ];
   };
 
+  # plasma-mobile's input method setting hardcodes
+  # /usr/share/applications/org.kde.plasma.keyboard.desktop. NixOS installs
+  # applications under /run/current-system/sw/share, so link the keyboard
+  # desktop entry at the path KWin expects to discover it.
+  systemd.tmpfiles.rules = [
+    "d /usr/share/applications 0755 root root -"
+    "L+ /usr/share/applications/org.kde.plasma.keyboard.desktop - - - - ${pkgs.kdePackages.plasma-keyboard}/share/applications/org.kde.plasma.keyboard.desktop"
+  ];
+
   nix.settings = {
     experimental-features = [ "nix-command" "flakes" ];
     # Kernel 6.19.5 on capricorn has no Landlock; disable the sandbox so
@@ -149,6 +158,9 @@
     pciutils
     # Plasma Mobile shell and core mobile applications.
     kdePackages.plasma-mobile
+    # plasma-mobile's QML imports org.kde.bluezqt, which is not on the
+    # default QML import path unless linked into the system environment.
+    kdePackages.bluez-qt
     kdePackages.plasma-phonebook
     kdePackages.plasma-dialer
     kdePackages.plasma-settings

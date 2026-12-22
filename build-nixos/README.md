@@ -30,7 +30,12 @@ yet migrated.
   panel modules, enables PipeWire, and adds a 4 GiB `/swapfile` because the
   phone only has 2.7 GiB RAM. `services.speechd.enable = false` avoids pulling
   the uncached `espeak-ng` / `mbrola-voices` voice data through
-  `graphical-desktop.nix`.
+  `graphical-desktop.nix`. The system packages include `bluez-qt` because
+  plasma-mobile's QML imports `org.kde.bluezqt`. A `systemd.tmpfiles` rule
+  links the `plasma-keyboard` desktop entry at
+  `/usr/share/applications/org.kde.plasma.keyboard.desktop` because
+  plasma-mobile hardcodes that path for KWin's virtual keyboard, while NixOS
+  installs applications under `/run/current-system/sw/share`.
 - A `pmosCompat` activation script keeps `/etc/os-release` and `/etc/fstab` as
   relative symlinks into `/nix/store`; the pmOS initramfs reads them before
   NixOS activation and cannot resolve absolute `/etc/static` links.
