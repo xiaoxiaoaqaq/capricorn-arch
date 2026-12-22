@@ -98,6 +98,8 @@
 
   # KDE Plasma Mobile graphical session.
   boot.kernelModules = [ "msm" "panel-jdi-fhd-r63452" ];
+  # The volume-key daemon injects KEY_POWER through /dev/uinput.
+  hardware.uinput.enable = true;
   hardware.graphics.enable = true;
   services.xserver.enable = true;
   services.desktopManager.plasma6.enable = true;
@@ -138,6 +140,21 @@
     "d /usr/share/applications 0755 root root -"
     "L+ /usr/share/applications/org.kde.plasma.keyboard.desktop - - - - ${pkgs.kdePackages.plasma-keyboard}/share/applications/org.kde.plasma.keyboard.desktop"
   ];
+
+  # KWin ignores media/volume keys while the screen is off, and Plasma Mobile's
+  # lockscreen does not map them to the power button. Proxy the volume keys
+  # through uinput and turn them into KEY_POWER while the lockscreen greeter is
+  # running, reusing KWin/PowerDevil's built-in power-key behavior.
+  systemd.services.capricorn-volume-power = {
+    description = "Use volume keys as power key while the screen is locked";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "systemd-udevd.service" ];
+    serviceConfig = {
+      ExecStart = "${pkgs.python3Minimal}/bin/python3 ${./volume-power.py}";
+      Restart = "always";
+      RestartSec = 1;
+    };
+  };
 
   nix.settings = {
     experimental-features = [ "nix-command" "flakes" ];

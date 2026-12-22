@@ -39,6 +39,16 @@ yet migrated.
   locale and KDE UI language are Simplified Chinese (`zh_CN.UTF-8`), while
   `/etc/xdg/plasmakeyboardrc` enables both `en_US` and `zh_CN` keyboard
   layouts so the on-screen keyboard's language key can switch between them.
+- Volume keys act like the power key while the screen is locked. KWin's DPMS
+  input filter ignores volume keys while the display is off, and Plasma
+  Mobile's lockscreen has no volume-key power mapping. `volume-power.py`
+  (`capricorn-volume-power.service`, with `hardware.uinput.enable = true`)
+  grabs the `pm8941_resin` and `gpio-keys` evdev devices and re-emits their
+  events through a uinput keyboard. While the kscreenlocker greeter
+  (`.kscreenlocker_greet-wrapped` on NixOS) is running, volume presses are
+  replaced by `KEY_POWER` taps, reusing KWin/PowerDevil's normal power-key
+  behavior (turn the locked screen off, wake it when off, stay locked). When
+  unlocked, events are forwarded unchanged so volume control still works.
 - A `pmosCompat` activation script keeps `/etc/os-release` and `/etc/fstab` as
   relative symlinks into `/nix/store`; the pmOS initramfs reads them before
   NixOS activation and cannot resolve absolute `/etc/static` links.
@@ -210,6 +220,11 @@ Verified on hardware:
   Plasma Mobile 6.8.4 as user `mobile`; `kwin_wayland`, `plasmashell`,
   `ksmserver` and the Plasma Mobile services stay running. The phone has a
   device-only WiFi profile, so SSH also works over WiFi.
+- The volume-key daemon is active and grabs `pm8941_resin` (`KEY_VOLUMEDOWN`)
+  and `gpio-keys` (`KEY_VOLUMEUP`, `KEY_HOME`). While locked, volume up turned
+  the display off and volume down woke the locked display; after unlocking,
+  volume down still changed the PipeWire sink volume without toggling the
+  display.
 
 Not yet ported from Arch:
 
