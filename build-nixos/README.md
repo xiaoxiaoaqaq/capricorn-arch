@@ -49,6 +49,19 @@ yet migrated.
   replaced by `KEY_POWER` taps, reusing KWin/PowerDevil's normal power-key
   behavior (turn the locked screen off, wake it when off, stay locked). When
   unlocked, events are forwarded unchanged so volume control still works.
+- `mihomo` runs as `mihomo.service` with `-d /etc/mihomo`, and
+  `mihomo-gateway.service` applies legacy-iptables LAN rules via
+  `mihomo-gateway.sh` for `usb0` and any `wlan*` interface (re-applied by a
+  NetworkManager dispatcher hook when interfaces come up or go away).
+  `/etc/mihomo/config.yaml` is a device-only file copied from the
+  workstation (`root:root` mode `0600`), never stored in the repository. Its
+  DNS listener on `0.0.0.0:53` owns port 53: `systemd-resolved` is disabled,
+  NetworkManager leaves `/etc/resolv.conf` unmanaged, and
+  `/etc/resolv.conf` points at `127.0.0.1`. Because the config's fake-ip DNS
+  shadows foreign names and makes `cache.nixos.org` unreachable directly,
+  `nix.settings.substituters` is forced to the TUNA mirror (plus the
+  DeepSeek Harness cachix when the device-local dsh module is enabled), and
+  `nix-daemon` uses the local mihomo mixed proxy for downloads.
 - A `pmosCompat` activation script keeps `/etc/os-release` and `/etc/fstab` as
   relative symlinks into `/nix/store`; the pmOS initramfs reads them before
   NixOS activation and cannot resolve absolute `/etc/static` links.
@@ -93,8 +106,15 @@ A device-local `flake.nix` can avoid `NIX_PATH` by using
 `specialArgs = { kernelDir = kernel; }` to `nixpkgs.lib.nixosSystem`, and
 including `./configuration.nix`. Then
 `nixos-rebuild switch --flake /etc/nixos#capricorn` works in pure evaluation
-mode. Keep `flake.nix`, `flake.lock` and `nixos-local.nix` device-local since
-their paths and credentials are machine-specific.
+mode. Keep `flake.nix`, `flake.lock`, `dsh.nix` and `nixos-local.nix`
+device-local since their paths, inputs and credentials are machine-specific.
+
+A device-local `/etc/nixos/dsh.nix` can also enable the DeepSeek Harness
+`dsh-web` service. The pinned deepseek-harness module's default package
+composition calls the web preset with an unexpected `profiles` argument;
+passing `specialArgs.dshWebPackage = deepseek-harness.legacyPackages.aarch64-linux.presets.web`
+and setting `services.dsh.package = dshWebPackage` avoids the broken
+composition and uses the prebuilt package from the input's cachix.
 
 The rest matches `build-nixos/configuration.nix`; the tracked copy leaves the
 imports out so `default.nix` can pass `kernelDir` and `extraModules` on the
@@ -239,11 +259,23 @@ Verified on hardware:
   the display off and volume down woke the locked display; after unlocking,
   volume down still changed the PipeWire sink volume without toggling the
   display.
+- `mihomo` (`1.19.34`) passes `mihomo -t -d /etc/mihomo` with the
+  device-only config copied from the workstation. `mihomo.service` and
+  `mihomo-gateway.service` are active; listeners exist on ports 53 (TCP+UDP),
+  7890, 9797 and 9090; `/etc/resolv.conf` is `nameserver 127.0.0.1`; and the
+  `MIHOMO_GW_*` nat chains cover both `usb0` and `wlan0`. DNS on port 53
+  answers (`www.baidu.com` returns CN addresses, `www.google.com` returns a
+  fake-ip address) and the mixed proxy on `:7890` returns HTTP 200 for
+  `http://www.baidu.com`. Proxy dial timeouts for foreign nodes depend on the
+  upstream subscription in the device-local config.
+- `dsh-web.service` is active on `127.0.0.1:3080` using the device-local
+  `dsh.nix`/flake workaround above, together with `mihomo` and the other
+  services; there are no failed units.
 
 Not yet ported from Arch:
 
-- The existing Arch mihomo/sing-box services, static WiFi profile, IPv6 DNS
-  policy and panel-off units are not yet in the NixOS configuration.
+- The existing Arch sing-box fallback, static WiFi profile, IPv6 DNS policy
+  and panel-off units are not yet in the NixOS configuration.
 - NTP/time sync has not been configured yet. The build is done natively on
   the phone with `max-jobs = 1` and a 4 GiB swapfile; plasma-mobile 6.8.4 is
   not in the aarch64 binary cache and takes about an hour to compile there.
