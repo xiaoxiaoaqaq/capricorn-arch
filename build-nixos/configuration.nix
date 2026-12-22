@@ -4,6 +4,8 @@
 
   networking.hostName = "capricorn";
   time.timeZone = "Asia/Shanghai";
+  i18n.defaultLocale = "zh_CN.UTF-8";
+  i18n.extraLocaleSettings.LANGUAGE = "zh_CN:zh";
 
   # The pmOS 6.2.0 initramfs on the untouched boot partition mounts the inner
   # root partition and switch_roots to /sbin/init, so stage 2 runs directly.
