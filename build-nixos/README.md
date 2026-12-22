@@ -55,7 +55,10 @@ yet migrated.
 - `capricorn-kernel.nix` is the self-contained module used by the on-device
   `/etc/nixos/` configuration. It wraps `kernel.nix` / `aggregate-modules.nix`
   and carries the same `plasma-mobile` overlay as `default.nix` (skip QML
-  cachegen, Waydroid, debug info and qmllint; compile with `-O1 -g0`).
+  cachegen, Waydroid, debug info and qmllint; compile with `-O1 -g0`). It
+  accepts an optional `kernelDir` module argument (default
+  `/root/nix-build/kernel`) so a flake can pass the staged kernel as a path
+  input.
 - Credentials and WiFi profiles are not committed. A local, untracked NixOS
   module passed through `extraModules` can set the root password hash or SSH
   authorized keys for a test image. After first boot, join WiFi with `nmcli`
@@ -79,10 +82,19 @@ The phone runs its configuration from `/etc/nixos/configuration.nix`:
 {
   imports = [
     ./capricorn-kernel.nix
-  ] ++ lib.optional (builtins.pathExists /root/nixos-local.nix) /root/nixos-local.nix;
+  ] ++ lib.optional (builtins.pathExists ./nixos-local.nix) ./nixos-local.nix;
   ...
 }
 ```
+
+A device-local `flake.nix` can avoid `NIX_PATH` by using
+`nixpkgs.url = "path:/root/nixos-src/nixpkgs"` and
+`kernel = { url = "path:/root/nix-build/kernel"; flake = false; }`, passing
+`specialArgs = { kernelDir = kernel; }` to `nixpkgs.lib.nixosSystem`, and
+including `./configuration.nix`. Then
+`nixos-rebuild switch --flake /etc/nixos#capricorn` works in pure evaluation
+mode. Keep `flake.nix`, `flake.lock` and `nixos-local.nix` device-local since
+their paths and credentials are machine-specific.
 
 The rest matches `build-nixos/configuration.nix`; the tracked copy leaves the
 imports out so `default.nix` can pass `kernelDir` and `extraModules` on the
@@ -98,8 +110,10 @@ nix-env -p /nix/var/nix/profiles/system --set /root/result
 
 Do not run `nixos-rebuild switch` directly over the only SSH link; build first
 and run the switch in the background so a restart of `sshd` cannot cut the
-switch short. Local credentials live only in `/root/nixos-local.nix`
-(mode `0600`, untracked) and are imported when present.
+switch short. Local credentials live only in `/etc/nixos/nixos-local.nix`
+(mode `0600`, untracked; `/root/nixos-local.nix` is kept as a symlink for
+convenience) and are imported when present. They are never committed to the
+repository.
 
 ## Building on the phone
 

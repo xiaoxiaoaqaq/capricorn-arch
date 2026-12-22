@@ -1,6 +1,5 @@
-{ pkgs, lib, ... }:
+{ pkgs, lib, kernelDir ? /root/nix-build/kernel, ... }:
 let
-  kernelDir = /root/nix-build/kernel;
   customKernel = import ./kernel.nix { inherit pkgs kernelDir; };
 in
 {
