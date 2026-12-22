@@ -36,7 +36,9 @@ yet migrated.
   `/usr/share/applications/org.kde.plasma.keyboard.desktop` because
   plasma-mobile hardcodes that path for KWin's virtual keyboard, while NixOS
   installs applications under `/run/current-system/sw/share`. The system
-  locale and KDE UI language are Simplified Chinese (`zh_CN.UTF-8`).
+  locale and KDE UI language are Simplified Chinese (`zh_CN.UTF-8`), while
+  `/etc/xdg/plasmakeyboardrc` enables both `en_US` and `zh_CN` keyboard
+  layouts so the on-screen keyboard's language key can switch between them.
 - A `pmosCompat` activation script keeps `/etc/os-release` and `/etc/fstab` as
   relative symlinks into `/nix/store`; the pmOS initramfs reads them before
   NixOS activation and cannot resolve absolute `/etc/static` links.
