@@ -6,9 +6,9 @@ the Arch setup in `build-arch/`: only the `userdata` partition is replaced,
 its inner GPT keeps `pmOS_boot` / `pmOS_root`, and the root filesystem uses
 the same ext4 UUID so the existing initramfs can mount it.
 
-The current build is an initial bring-up image, not a full replacement for
-the Arch proxy/gateway setup. Mihomo/sing-box and the WiFi profiles are not
-yet migrated.
+The current build is a headless TTY-only NixOS system with the mihomo
+proxy/gateway and DeepSeek Harness web UI. The Arch sing-box fallback and
+static WiFi profiles are not migrated; WiFi profiles remain device-only.
 
 ## Design
 
@@ -25,30 +25,16 @@ yet migrated.
   `172.16.42.1/24`, NetworkManager with the iwd backend (WiFi profiles remain
   device-only), and includes `linux-firmware` uncompressed. Firmware
   recompression is disabled (`firmwareCompression = "none"`) and the rejected
-  `regulatory.db` is omitted. It also enables the KDE Plasma Mobile session
-  (Plasma 6 + SDDM on Wayland, autologin as `mobile`), loads the `msm` and
-  panel modules, enables PipeWire, and adds a 4 GiB `/swapfile` because the
-  phone only has 2.7 GiB RAM. `services.speechd.enable = false` avoids pulling
-  the uncached `espeak-ng` / `mbrola-voices` voice data through
-  `graphical-desktop.nix`. The system packages include `bluez-qt` because
-  plasma-mobile's QML imports `org.kde.bluezqt`. A `systemd.tmpfiles` rule
-  links the `plasma-keyboard` desktop entry at
-  `/usr/share/applications/org.kde.plasma.keyboard.desktop` because
-  plasma-mobile hardcodes that path for KWin's virtual keyboard, while NixOS
-  installs applications under `/run/current-system/sw/share`. The system
-  locale and KDE UI language are Simplified Chinese (`zh_CN.UTF-8`), while
-  `/etc/xdg/plasmakeyboardrc` enables both `en_US` and `zh_CN` keyboard
-  layouts so the on-screen keyboard's language key can switch between them.
-- Volume keys act like the power key while the screen is locked. KWin's DPMS
-  input filter ignores volume keys while the display is off, and Plasma
-  Mobile's lockscreen has no volume-key power mapping. `volume-power.py`
-  (`capricorn-volume-power.service`, with `hardware.uinput.enable = true`)
-  grabs the `pm8941_resin` and `gpio-keys` evdev devices and re-emits their
-  events through a uinput keyboard. While the kscreenlocker greeter
-  (`.kscreenlocker_greet-wrapped` on NixOS) is running, volume presses are
-  replaced by `KEY_POWER` taps, reusing KWin/PowerDevil's normal power-key
-  behavior (turn the locked screen off, wake it when off, stay locked). When
-  unlocked, events are forwarded unchanged so volume control still works.
+  `regulatory.db` is omitted. It runs as a headless TTY-only system: no X11,
+  Wayland, display manager or desktop environment is enabled, `hardware.graphics`
+  is off, and the console `getty` on `tty1` is the only interactive login.
+  The `msm` and panel modules stay loaded only so the panel and backlight
+  sysfs nodes exist. `screen-off.service` runs `screen-off.sh` after
+  `systemd-vconsole-setup.service` and before `multi-user.target`, unbinding
+  fbcon and turning the backlight and framebuffer blanking off like the Arch
+  setup. PipeWire remains enabled for audio and a 4 GiB `/swapfile` is added
+  because the phone only has 2.7 GiB RAM. The system locale is Simplified
+  Chinese (`zh_CN.UTF-8`).
 - `mihomo` runs as `mihomo.service` with `-d /etc/mihomo`, and
   `mihomo-gateway.service` applies legacy-iptables LAN rules via
   `mihomo-gateway.sh` for `usb0` and any `wlan*` interface (re-applied by a
@@ -66,9 +52,7 @@ yet migrated.
   NixOS activation and cannot resolve absolute `/etc/static` links.
 - `capricorn-kernel.nix` is the self-contained module used by the on-device
   `/etc/nixos/` configuration. It wraps `kernel.nix` / `aggregate-modules.nix`
-  and carries the same `plasma-mobile` overlay as `default.nix` (skip QML
-  cachegen, Waydroid, debug info and qmllint; compile with `-O1 -g0`). It
-  accepts an optional `kernelDir` module argument (default
+  and accepts an optional `kernelDir` module argument (default
   `/root/nix-build/kernel`) so a flake can pass the staged kernel as a path
   input.
 - Credentials and WiFi profiles are not committed. A local, untracked NixOS
@@ -105,8 +89,9 @@ A device-local `flake.nix` can avoid `NIX_PATH` by using
 `specialArgs = { kernelDir = kernel; }` to `nixpkgs.lib.nixosSystem`, and
 including `./configuration.nix`. Then
 `nixos-rebuild switch --flake /etc/nixos#capricorn` works in pure evaluation
-mode. Keep `flake.nix`, `flake.lock`, `dsh.nix` and `nixos-local.nix`
-device-local since their paths, inputs and credentials are machine-specific.
+mode. Keep `flake.nix`, `flake.lock`, `dsh.nix`, `home.nix` and
+`nixos-local.nix` device-local since their paths, inputs and credentials are
+machine-specific.
 
 A device-local `/etc/nixos/dsh.nix` can also enable the DeepSeek Harness
 `dsh-web` service. The pinned deepseek-harness module's default package
@@ -254,15 +239,14 @@ Verified on hardware:
 - The child GPT has `pmOS_boot` at LBA 2048 (480 MiB) and `pmOS_root` at LBA
   124928 (8 GiB), with valid primary and backup GPT headers.
 - The system runs from `/etc/nixos/configuration.nix` (including
-  `capricorn-kernel.nix`) and boots into SDDM on Wayland with autologin into
-  Plasma Mobile 6.8.4 as user `mobile`; `kwin_wayland`, `plasmashell`,
-  `ksmserver` and the Plasma Mobile services stay running. The phone has a
-  device-only WiFi profile, so SSH also works over WiFi.
-- The volume-key daemon is active and grabs `pm8941_resin` (`KEY_VOLUMEDOWN`)
-  and `gpio-keys` (`KEY_VOLUMEUP`, `KEY_HOME`). While locked, volume up turned
-  the display off and volume down woke the locked display; after unlocking,
-  volume down still changed the PipeWire sink volume without toggling the
-  display.
+  `capricorn-kernel.nix`) as a headless TTY-only boot: `display-manager`,
+  SDDM, Plasma Mobile, X11/Wayland and the volume-key daemon are removed,
+  `getty@tty1.service` is active, and no graphical session processes run.
+  The phone has a device-only WiFi profile, so SSH also works over WiFi.
+- `screen-off.service` succeeds at boot and sets the backlight to `0`,
+  framebuffer blank to `4`, and unbinds the fbcon vtconsole (`vtcon*/bind`
+  for the frame buffer device goes to `0`) so console output cannot wake the
+  panel.
 - `mihomo` (`1.19.34`) passes `mihomo -t -d /etc/mihomo` with the
   device-only config copied from the workstation. `mihomo.service` and
   `mihomo-gateway.service` are active; listeners exist on ports 53 (TCP+UDP),
@@ -279,11 +263,10 @@ Verified on hardware:
 
 Not yet ported from Arch:
 
-- The existing Arch sing-box fallback, static WiFi profile, IPv6 DNS policy
-  and panel-off units are not yet in the NixOS configuration.
+- The existing Arch sing-box fallback, static WiFi profile and IPv6 DNS
+  policy are not yet in the NixOS configuration.
 - NTP/time sync has not been configured yet. The build is done natively on
-  the phone with `max-jobs = 1` and a 4 GiB swapfile; plasma-mobile 6.8.4 is
-  not in the aarch64 binary cache and takes about an hour to compile there.
+  the phone with `max-jobs = 1` and a 4 GiB swapfile.
 
 Keep images, kernel binaries, local credential modules and generated
 checksums out of git.
