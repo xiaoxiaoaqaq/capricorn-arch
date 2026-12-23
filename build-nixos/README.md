@@ -47,6 +47,16 @@ static WiFi profiles are not migrated; WiFi profiles remain device-only.
   shadows foreign names and makes `cache.nixos.org` unreachable directly,
   `nix.settings.substituters` is forced to the TUNA mirror, and
   `nix-daemon` uses the local mihomo mixed proxy for downloads.
+- `linux-dash.service` runs the Chinese linux-dash-zh Node server from
+  `/srv/linux-dash-zh` as a `DynamicUser` using `pkgs.nodejs-slim`, bound on
+  port 8080 (`LINUX_DASH_SERVER_PORT`) and reachable at
+  `http://192.168.10.52:8080/`. Upstream has no authentication and its shell
+  modules assume FHS paths (`/bin/bash`, `/usr/bin/awk`, ...), so the device
+  clone is patched in place to use `/usr/bin/env` shebangs and PATH commands,
+  and dependencies are installed under `/srv/linux-dash-zh/node_modules`.
+  The service configuration lives in `configuration.nix`; the application
+  source and `node_modules` stay device-only. Because the dashboard is
+  unauthenticated, treat port 8080 as LAN-only.
 - A `pmosCompat` activation script keeps `/etc/os-release` and `/etc/fstab` as
   relative symlinks into `/nix/store`; the pmOS initramfs reads them before
   NixOS activation and cannot resolve absolute `/etc/static` links.
@@ -289,6 +299,10 @@ Verified on hardware:
   `http://192.168.10.52:3080/` with the token URL from `journalctl -u
   dsh-web`) using the device-local `dsh.nix`/flake workaround above, together
   with `mihomo` and the other services; there are no failed units.
+- `linux-dash.service` is active and enabled, listening on `*:8080`; `GET
+  http://192.168.10.52:8080/` returns the dashboard and `/server/?module=...`
+  statistics endpoints execute under the service's `DynamicUser` with the
+  NixOS-patched shell modules.
 
 Not yet ported from Arch:
 

@@ -122,7 +122,19 @@
     extraGroups = [ "wheel" "networkmanager" "video" "audio" "render" "input" ];
     shell = pkgs.zsh;
   };
-  programs.zsh.enable = true;
+  programs.zsh = {
+    enable = true;
+    shellAliases = {
+      update = "sudo nixos-rebuild switch --flake /etc/nixos#capricorn";
+      c = "clear";
+      f = "fastfetch";
+      cf = "clear;fastfetch";
+    };
+  };
+  programs.zsh.ohMyZsh = {
+    enable = true;
+    plugins = [ "git" "git-repo" ];
+  };
 
   # Turn off the panel, backlight and fbcon after boot, like the Arch setup.
   systemd.services.screen-off = {
@@ -134,6 +146,54 @@
       Type = "oneshot";
       RemainAfterExit = true;
       ExecStart = "${pkgs.runtimeShell} ${./screen-off.sh}";
+    };
+  };
+
+  # linux-dash-zh web dashboard. The upstream source is cloned and patched
+  # for NixOS paths under /srv/linux-dash-zh; no credentials or auth exist in
+  # upstream, so it is only started on the trusted LAN on port 8080.
+  systemd.services.linux-dash = {
+    description = "linux-dash-zh server monitoring dashboard";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    path = with pkgs; [
+      nodejs-slim
+      bash
+      coreutils
+      findutils
+      gawk
+      gnugrep
+      gnused
+      procps
+      iproute2
+      util-linux
+      nettools
+      iputils
+      lm_sensors
+      perl
+      pciutils
+      usbutils
+      lsof
+      systemd
+      which
+    ];
+    environment = {
+      LINUX_DASH_SERVER_PORT = "8080";
+    };
+    serviceConfig = {
+      Type = "simple";
+      ExecStart = "${pkgs.nodejs-slim}/bin/node /srv/linux-dash-zh/server/index.js";
+      WorkingDirectory = "/srv/linux-dash-zh";
+      DynamicUser = true;
+      Restart = "on-failure";
+      RestartSec = 5;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+      AmbientCapabilities = [ "CAP_NET_RAW" ];
+      CapabilityBoundingSet = [ "CAP_NET_RAW" ];
     };
   };
 
