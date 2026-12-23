@@ -188,9 +188,9 @@ There is no automated test suite. Verification is manual and on-device.
   paths. The WiFi subnet is configured only on the device; the gateway scripts
   discover the interface IPv4 subnet from the kernel routing table.
 - The live WiFi profile uses `ipv6.method auto` with
-  `ipv6.addr-gen-mode eui64` and `ipv6.token ::52`, so its global address
-  keeps suffix `::52` (`<ISP-prefix>::52/64`) while the `/64` prefix comes
-  from the router/ISP RA and can change. Its link-local address is
+  `ipv6.addr-gen-mode eui64` and a fixed `ipv6.token` suffix (kept on the
+  device), so its global address keeps that suffix while the `/64` prefix
+  comes from the router/ISP RA and can change. Its link-local address is
   MAC-derived and fixed. Pinning the global prefix itself would require
   router/ISP configuration. LAN clients can keep IPv6 enabled, but their DNS
   must reach the phone rather than the router's IPv6 RDNSS, otherwise the
@@ -221,7 +221,7 @@ There is no automated test suite. Verification is manual and on-device.
 - Live mihomo DNS uses `enhanced-mode: fake-ip` with `ipv6: false`, so all
   `AAAA` answers are currently empty while mihomo is active (unlike the
   selective `AAAA` rules in the disabled sing-box fallback). The live
-  subscription provider (`First`, cached at `/etc/mihomo/proxies/SNTP.yaml`)
+  subscription provider (cached on the device under `/etc/mihomo/proxies/`)
   currently returns only a quota-exhausted placeholder node; proxied foreign
   traffic fails until the subscription is reset/updated on the device, while
   direct/CN traffic and local DNS work. Provider/rule-set pulls also log EOF

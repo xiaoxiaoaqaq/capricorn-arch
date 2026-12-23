@@ -50,7 +50,7 @@ static WiFi profiles are not migrated; WiFi profiles remain device-only.
 - `linux-dash.service` runs the Chinese linux-dash-zh Node server from
   `/srv/linux-dash-zh` as a `DynamicUser` using `pkgs.nodejs-slim`, bound on
   port 8080 (`LINUX_DASH_SERVER_PORT`) and reachable at
-  `http://192.168.10.52:8080/`. Upstream has no authentication and its shell
+  `http://<device-wifi-ip>:8080/`. Upstream has no authentication and its shell
   modules assume FHS paths (`/bin/bash`, `/usr/bin/awk`, ...), so the device
   clone is patched in place to use `/usr/bin/env` shebangs and PATH commands,
   and dependencies are installed under `/srv/linux-dash-zh/node_modules`.
@@ -116,9 +116,9 @@ instead of pointing straight at the preset. The package environment needs
 install plugins under the service's `DynamicUser` `StateDirectory`; the proxy
 is required because direct foreign access fails under fake-ip DNS.
 The device-local config also sets `listenAddress =
-"192.168.10.52"` (dsh rejects wildcard `0.0.0.0`), `openFirewall = true`,
+"<device-wifi-ip>"` (dsh rejects wildcard `0.0.0.0`), `openFirewall = true`,
 `trustedHosts` for the LAN/IPv4/USB names, and
-`--public-url http://192.168.10.52:3080/` so other LAN devices can reach the
+`--public-url http://<device-wifi-ip>:3080/` so other LAN devices can reach the
 web UI with the token URL logged by `journalctl -u dsh-web`.
 
 With a mutable profile, install plugins through a transient unit so the
@@ -295,12 +295,12 @@ Verified on hardware:
   fake-ip address) and the mixed proxy on `:7890` returns HTTP 200 for
   `http://www.baidu.com`. Proxy dial timeouts for foreign nodes depend on the
   upstream subscription in the device-local config.
-- `dsh-web.service` is active on `192.168.10.52:3080` (reachable at
-  `http://192.168.10.52:3080/` with the token URL from `journalctl -u
+- `dsh-web.service` is active on `<device-wifi-ip>:3080` (reachable at
+  `http://<device-wifi-ip>:3080/` with the token URL from `journalctl -u
   dsh-web`) using the device-local `dsh.nix`/flake workaround above, together
   with `mihomo` and the other services; there are no failed units.
 - `linux-dash.service` is active and enabled, listening on `*:8080`; `GET
-  http://192.168.10.52:8080/` returns the dashboard and `/server/?module=...`
+  http://<device-wifi-ip>:8080/` returns the dashboard and `/server/?module=...`
   statistics endpoints execute under the service's `DynamicUser` with the
   NixOS-patched shell modules.
 

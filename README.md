@@ -159,9 +159,9 @@ image instead.
   `172.16.42.1/24`.
 - **WiFi:** NetworkManager uses iwd as its backend. Profiles are stored only
   on the device; the repository contains no SSIDs or PSKs. The live profile
-  pins a static private IPv4 address, a WiFi IPv6 `ipv6.token` suffix `::52`
-  (global address `<ISP-prefix>::52`, plus a MAC-derived fixed link-local),
-  and SLAAC from the router's RA. The `/64` prefix is delegated by the
+  pins a static private IPv4 address and a fixed WiFi IPv6 `ipv6.token`
+  suffix (global address `<ISP-prefix>:<suffix>`, plus a MAC-derived fixed
+  link-local), and SLAAC from the router's RA. The `/64` prefix is delegated by the
   ISP/router and can change, so only the suffix is fixed; fixing the prefix
   needs router/ISP settings.
 - **Hardware state on this unit:** 2.4 GHz receive is dead; 5 GHz receive is

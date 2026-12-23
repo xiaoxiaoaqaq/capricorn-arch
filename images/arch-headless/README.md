@@ -212,9 +212,9 @@ device: mihomo and mihomo-gateway are active, listeners are present on ports
 installed, and DNS on port 53 answers over the phone's IPv4 and IPv6
 addresses. `AAAA` answers are currently empty because of `fake-ip` with
 `ipv6: false`; direct/CN traffic (for example `www.baidu.com`) works while
-proxied foreign traffic fails: the live `First` subscription provider
-(`/etc/mihomo/proxies/SNTP.yaml`) currently returns only a quota-exhausted
-placeholder node, and provider/rule-set updates log EOF errors. Reset or
+proxied foreign traffic fails: the live subscription provider (cached on
+the device) currently returns only a quota-exhausted placeholder node, and
+provider/rule-set updates log EOF errors. Reset or
 update the subscription on the device to restore proxied traffic.
 
 Apply/remove the gateway rules with `mihomo-gateway.sh up` / `down`; test
@@ -337,13 +337,13 @@ kernel route instead of hard-coding them. Verified on the live device: the
 for the WiFi and USB gadget subnets, mihomo listens on ports 53 (TCP+UDP),
 7890, 9797 and 9090, and DNS on port 53 answers over the phone's IPv4 and
 IPv6 addresses. Non-DNS LAN UDP is NATed directly by the gateway and is not
-proxied because mihomo TUN mode is disabled. The live `First` subscription
+proxied because mihomo TUN mode is disabled. The live subscription
 provider currently returns a quota-exhausted placeholder node, so direct/CN
 traffic works while proxied foreign traffic fails until the subscription is
 reset/updated on the device.
 
 Clients must use the phone for DNS—either its static IPv4 address or its
-fixed IPv6 address (the MAC-derived link-local address, or `<ISP-prefix>::52`)
+fixed IPv6 address (the MAC-derived link-local address, or `<ISP-prefix>:<suffix>`)
 —and keep using it as their IPv4 gateway. The phone is only the clients'
 IPv4 gateway: IPv6 DNS queries sent to the router's RDNSS and direct IPv6
 connections still go to the router, bypassing the phone, and the router's
@@ -418,9 +418,9 @@ interface entirely on this device). The interface name may be `wlan0` or
 
 The live connection is a 5 GHz AP; profile name and static IPv4 address are
 local to the device with `autoconnect yes`. IPv6 uses SLAAC with
-`ipv6.addr-gen-mode=eui64` and a fixed `ipv6.token` suffix `::52`, so the
-global address is `<ISP-prefix>::52` while the `/64` prefix from the
-router/ISP RA can change. The MAC-derived link-local address is also fixed.
+`ipv6.addr-gen-mode=eui64` and a fixed `ipv6.token` suffix (kept on the
+device), so the global address is `<ISP-prefix>:<suffix>` while the `/64`
+prefix from the router/ISP RA can change. The MAC-derived link-local address is also fixed.
 Pinning the global prefix requires router/ISP configuration, not the phone.
 All other WiFi
 profiles have `autoconnect no` so they cannot steal the radio. SSIDs and PSKs

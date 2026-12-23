@@ -29,6 +29,10 @@ build-nixos/*.sha256
 build-nixos/local.nix
 build-nixos/kernel/
 
+# Never commit WiFi profiles or live proxy configuration
+*.nmconnection
+build-nixos/mihomo-config.yaml
+
 # Upstream sources compiled locally
 build-mihomo/
 build-yay/
