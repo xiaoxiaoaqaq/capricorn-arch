@@ -1,11 +1,16 @@
 # Arch Linux ARM (headless) for Xiaomi Mi 5s (`capricorn`)
 
+> The live device now runs the headless NixOS build documented in
+> [`../../build-nixos/README.md`](../../build-nixos/README.md). This
+> directory documents the earlier Arch Linux ARM build and remains the
+> reference/rollback setup.
+
 Built from an Arch Linux ARM `aarch64` rootfs on top of the postmarketOS
 boot chain already present in the phone's `boot` partition. The install lives
 entirely in the `userdata` partition and boots to `multi-user.target` with no
 GUI.
 
-The live device currently runs:
+This Arch build was verified with:
 
 - mainline `6.19.5-msm8996-capricorn` (locally built test kernel, flashed as
   `boot-6.19.5-nosplash.img`)

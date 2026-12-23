@@ -5,22 +5,32 @@ repository. Read this before changing anything.
 
 ## What this project is
 
-A headless Arch Linux ARM (`aarch64`) installation for the Xiaomi Mi 5s
-(`capricorn`). It runs on top of the postmarketOS 6.2.0 kernel/initramfs
-already present in the phone's `boot` partition, and lives entirely in the
-`userdata` partition:
+Headless Linux builds for the Xiaomi Mi 5s (`capricorn`, `aarch64`) that run
+on top of the postmarketOS boot chain already present in the phone's `boot`
+partition and live entirely in the `userdata` partition. Two builds share the
+same inner GPT layout:
 
-- Android-sparse `userdata` image built from an extracted ALARM rootfs
-- inner GPT with 4096-byte sectors, `pmOS_boot` at LBA 2048 and `pmOS_root`
-  at LBA 124928 (8 GiB), grown to the end of userdata on first boot
-- boots to `multi-user.target`, SSH on the USB gadget network at
-  `172.16.42.1`
-- NetworkManager + iwd for WiFi, mihomo local proxy and LAN gateway
-  (the sing-box services remain installed but are disabled)
+- **Live NixOS build** (`build-nixos/`): headless TTY-only NixOS 26.11 on the
+  mainline `6.19.5-msm8996-capricorn` kernel, with `screen-off`, mihomo proxy
+  and LAN gateway, DeepSeek Harness web UI (`dsh-web`, port 3080, token URL
+  in the journal, QQ Bot plugin in a mutable profile), and the
+  unauthenticated LAN-only linux-dash-zh dashboard (`linux-dash`, port 8080).
+  Configuration is managed from a device-local `/etc/nixos` flake.
+- **Earlier Arch Linux ARM build** (`build-arch/` and
+  `images/arch-headless/`): Android-sparse `userdata` image built from an
+  extracted ALARM rootfs, boots to `multi-user.target`, SSH on the USB gadget
+  network at `172.16.42.1`, NetworkManager + iwd for WiFi, mihomo local proxy
+  and LAN gateway (the sing-box services remain installed but are disabled).
+  Retained as the reference/rollback setup.
+
+Both builds use an inner GPT with 4096-byte sectors, `pmOS_boot` at LBA 2048
+and `pmOS_root` at LBA 124928 (8 GiB), grown to the end of userdata on first
+boot.
 
 The repository only tracks small scripts and hand-written configuration.
-Disk images, the extracted rootfs, downloaded tarballs and compiled upstream
-sources are **ignored** (see `.gitignore`) because the working tree is ~18 GiB.
+Disk images, the extracted rootfs, downloaded tarballs, local NixOS
+flake/credential files and compiled upstream sources are **ignored** (see
+`.gitignore`) because the working tree is ~18 GiB.
 
 ## Hard rules
 
@@ -32,10 +42,12 @@ sources are **ignored** (see `.gitignore`) because the working tree is ~18 GiB.
 2. **Never commit binaries or images.** No `*.img`, `*.raw`, `*.bin`,
    `*.tar.gz`, firmware, compiled `mihomo`/`yay`, or `pmaports-*`. Verify with
    `git status --short` and `git ls-files` before committing.
-3. **Do not run a full `pacman -Syu` on a live device.** It replaces OpenSSH
-   and can cut the only remote access path. Targeted installs only.
+3. **Do not run a full `pacman -Syu` on a live Arch device.** It replaces
+   OpenSSH and can cut the only remote access path. Targeted installs only.
+   On the live NixOS system use `nixos-rebuild` and avoid cutting the only
+   SSH session.
 4. **Do not touch the `boot` partition or `recovery`** when the task is about
-   the Arch system. `boot.img` is the rollback baseline.
+   either userland. `boot.img` is the rollback baseline.
 5. **Do not publish built images.** They contain an SSH host key and a
    password hash.
 
@@ -59,11 +71,14 @@ images/arch-headless/
   README.md                   detailed build/flash/network notes
   flash-userdata.sh           checksum + fastboot helper
 build-nixos/
-  README.md                   experimental NixOS userdata build notes
+  README.md                   NixOS notes, on-device flake setup and verification
   default.nix                 overlay for prebuilt kernel/module aggregation
-  configuration.nix           headless NixOS userland (USB SSH, NM/iwd)
+  configuration.nix           headless NixOS userland (services, mihomo, dsh)
+  capricorn-kernel.nix        kernel module wrapper for the on-device flake
   kernel.nix                  prebuilt 6.19.5-msm8996-capricorn kernel wrapper
   aggregate-modules.nix       depmod-only module aggregation
+  mihomo-gateway.sh           legacy-iptables LAN gateway for NixOS
+  screen-off.sh               backlight/fbcon screen-off script for NixOS
 ```
 
 ### Tracked-vs-ignored gotcha
@@ -117,10 +132,47 @@ cd images/arch-headless
 Flashing takes roughly 20 minutes; the sparse image caps zero runs at 64 MiB
 because the bootloader overflows on multi-GiB chunks.
 
+## NixOS live device
+
+The live device runs NixOS from a device-local `/etc/nixos` flake. Keep
+`flake.nix`, `flake.lock`, `dsh.nix`, `home.nix` and `nixos-local.nix`
+device-local: they contain machine-specific paths, inputs or credentials.
+Tracked copies of the service configuration live in
+`build-nixos/configuration.nix` and `build-nixos/README.md`; mirror device
+changes back there.
+
+Rebuild with the local mihomo proxy exported so flake evaluation can fetch
+its GitHub input, and run the switch in the background over the only SSH
+link:
+
+```sh
+export http_proxy=http://127.0.0.1:7890 https_proxy=http://127.0.0.1:7890
+export no_proxy=localhost,127.0.0.1,::1,<LAN subnets>
+nixos-rebuild switch --flake /etc/nixos#capricorn
+```
+
+Device-local service notes:
+
+- `dsh-web.service` runs DeepSeek Harness on port 3080 with the token URL in
+  `journalctl -u dsh-web`; its mutable profile and
+  `@tencent-connect/dsh-qqbot` plugin live under `/var/lib/dsh/home`.
+- `linux-dash.service` runs `/srv/linux-dash-zh/server/index.js` on port 8080
+  as a `DynamicUser`. The upstream dashboard has no authentication, so keep
+  it LAN-only; the source clone and `node_modules` stay device-only.
+- `mihomo.service`/`mihomo-gateway.service` use the device-only
+  `/etc/mihomo/config.yaml` (`0600`) and `build-nixos/mihomo-gateway.sh`.
+- `screen-off.service` blanks the panel after boot.
+
+Never copy tracked config templates over the live `/etc/mihomo/config.yaml`
+or `/etc/sing-box/config.json`; live mihomo config is private and must not be
+committed.
+
 ## Working on a live device
 
-The fast iteration loop is to edit the running device over SSH and copy the
-change back into `build-arch/rootfs`, rather than rebuilding and reflashing.
+For the Arch system, the fast iteration loop is to edit the running device
+over SSH and copy the change back into `build-arch/rootfs`, rather than
+rebuilding and reflashing. For the live NixOS system, edit/watch over SSH and
+mirror tracked changes into `build-nixos/`.
 
 ```sh
 # USB gadget network; use an SSH key, never a stored password
@@ -198,11 +250,13 @@ There is no automated test suite. Verification is manual and on-device.
 
 ## Proxy services (mihomo active, sing-box disabled)
 
-- `mihomo.service` runs `/usr/local/bin/mihomo -d /etc/mihomo` (Mihomo Meta
-  v1.19.35) at boot, and `mihomo-gateway.service` runs
-  `/usr/local/sbin/mihomo-gateway.sh up` as root. Both are enabled and active.
-  `sing-box.service` and `sing-box-gateway.service` are disabled and stopped so
-  their ports and iptables chains do not conflict.
+- In the live NixOS build, `mihomo.service` runs the nixpkgs mihomo package
+  with `-d /etc/mihomo` and `mihomo-gateway.service` runs
+  `build-nixos/mihomo-gateway.sh up`. The Arch build runs
+  `/usr/local/bin/mihomo -d /etc/mihomo` (Mihomo Meta v1.19.35) and
+  `/usr/local/sbin/mihomo-gateway.sh up`. Both are enabled and active. On
+  Arch, `sing-box.service` and `sing-box-gateway.service` are disabled and
+  stopped so their ports and iptables chains do not conflict.
 - Live `/etc/mihomo/config.yaml` is `root:root` mode `0600` and contains the
   private subscription/providers; the tracked template is a direct-only stub
   with empty `proxies`/`proxy-groups` and `MATCH,DIRECT`. The live config has
@@ -320,7 +374,8 @@ There is no automated test suite. Verification is manual and on-device.
 
 ## Definition of done
 
-- The change is reflected both on the live device and in the tracked files.
+- The change is reflected both on the live device and in the tracked files
+  (`build-nixos/` for the live NixOS system, `build-arch/rootfs/` for Arch).
 - `git status --short` shows only intended changes, no images or secrets.
 - `git grep` for `psk`, `PreSharedKey`, passwords, SSIDs, tokens and
   `/home/` finds nothing new.

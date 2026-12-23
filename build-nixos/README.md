@@ -1,14 +1,18 @@
-# Experimental NixOS image for Xiaomi Mi 5s (`capricorn`)
+# Headless NixOS for Xiaomi Mi 5s (`capricorn`)
 
-This directory builds a headless NixOS userland around the existing
-postmarketOS boot chain on the phone's untouched `boot` partition. It follows
-the Arch setup in `build-arch/`: only the `userdata` partition is replaced,
-its inner GPT keeps `pmOS_boot` / `pmOS_root`, and the root filesystem uses
-the same ext4 UUID so the existing initramfs can mount it.
+This directory contains the headless NixOS userland that currently runs on
+the phone, built around the existing postmarketOS boot chain on the untouched
+`boot` partition. It replaces only the `userdata` partition, like the earlier
+Arch setup in `build-arch/`: the inner GPT keeps `pmOS_boot` / `pmOS_root`,
+and the root filesystem uses the same ext4 UUID so the existing initramfs can
+mount it.
 
-The current build is a headless TTY-only NixOS system with the mihomo
-proxy/gateway and DeepSeek Harness web UI. The Arch sing-box fallback and
-static WiFi profiles are not migrated; WiFi profiles remain device-only.
+The live system is a headless TTY-only NixOS 26.11 install with
+`screen-off.service`, the mihomo proxy/gateway, DeepSeek Harness web UI
+(`dsh-web`, port 3080, with the mutable-profile QQ Bot plugin) and the
+unauthenticated LAN-only linux-dash-zh dashboard on port 8080. The Arch
+sing-box fallback, static WiFi profile and IPv6 DNS policy are not migrated;
+WiFi profiles remain device-only.
 
 ## Design
 
@@ -99,7 +103,10 @@ A device-local `flake.nix` can avoid `NIX_PATH` by using
 `specialArgs = { kernelDir = kernel; }` to `nixpkgs.lib.nixosSystem`, and
 including `./configuration.nix`. Then
 `nixos-rebuild switch --flake /etc/nixos#capricorn` works in pure evaluation
-mode. Keep `flake.nix`, `flake.lock`, `dsh.nix`, `home.nix` and
+mode. Run it with `http_proxy`/`https_proxy` exported to
+`http://127.0.0.1:7890` (and local/LAN hosts in `no_proxy`) because flake
+evaluation fetches an input from GitHub and direct foreign access fails under
+fake-ip DNS. Keep `flake.nix`, `flake.lock`, `dsh.nix`, `home.nix` and
 `nixos-local.nix` device-local since their paths, inputs and credentials are
 machine-specific.
 
