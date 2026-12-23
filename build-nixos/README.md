@@ -97,13 +97,42 @@ A device-local `/etc/nixos/dsh.nix` can also enable the DeepSeek Harness
 `dsh-web` service. The pinned deepseek-harness module's default package
 composition calls the web preset with an unexpected `profiles` argument;
 passing `specialArgs.dshWebPackage = deepseek-harness.legacyPackages.aarch64-linux.presets.web`
-and setting `services.dsh.package = dshWebPackage` avoids the broken
-composition and uses the prebuilt preset package from the deepseek-harness
-input's package set. The device-local config also sets `listenAddress =
+avoids the broken composition and uses the prebuilt preset package from the
+deepseek-harness input's package set. To install runtime plugins and persist
+plugin settings, replace only the profile definition with
+`dshWebPackage.withProfiles { web = { bundles = b: with b; [ web-app ]; mode = "mutable"; }; };`
+instead of pointing straight at the preset. The package environment needs
+`HOME = "/var/lib/dsh/home"` and the local mihomo proxy variables so pnpm can
+install plugins under the service's `DynamicUser` `StateDirectory`; the proxy
+is required because direct foreign access fails under fake-ip DNS.
+The device-local config also sets `listenAddress =
 "192.168.10.52"` (dsh rejects wildcard `0.0.0.0`), `openFirewall = true`,
 `trustedHosts` for the LAN/IPv4/USB names, and
 `--public-url http://192.168.10.52:3080/` so other LAN devices can reach the
 web UI with the token URL logged by `journalctl -u dsh-web`.
+
+With a mutable profile, install plugins through a transient unit so the
+command runs as the same `DynamicUser` ownership mapping as `dsh-web` (the
+host cannot access `/var/lib/dsh/home` directly):
+
+```sh
+systemd-run --unit=dsh-plugin-install --wait --pipe --collect \
+  -p DynamicUser=yes -p StateDirectory="dsh/home dsh/workspace" \
+  -p ProtectSystem=strict -p ProtectHome=true \
+  -p ReadWritePaths="/var/lib/dsh/home /var/lib/dsh/workspace" \
+  --setenv=PATH=/run/current-system/sw/bin:/run/wrappers/bin \
+  --setenv=HOME=/var/lib/dsh/home --setenv=DSH_HOME=/var/lib/dsh/home \
+  --setenv=http_proxy=http://127.0.0.1:7890 \
+  --setenv=https_proxy=http://127.0.0.1:7890 \
+  -- /run/current-system/sw/bin/dsh plugin --profile nix-web \
+  add @tencent-connect/dsh-qqbot@0.5.6
+```
+
+The plugin and its profile entries are stored under
+`/var/lib/dsh/home/profiles/nix-web` and survive service restarts. QQ Bot
+credentials are entered through the plugin's QR/manual binding flow (logged
+by `journalctl -u dsh-web`) or written to the profile's `cordis.patch.yml`;
+they remain device-only and must not be copied into the repository.
 
 The rest matches `build-nixos/configuration.nix`; the tracked copy leaves the
 imports out so `default.nix` can pass `kernelDir` and `extraModules` on the
